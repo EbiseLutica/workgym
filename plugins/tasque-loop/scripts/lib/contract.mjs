@@ -76,13 +76,15 @@ export const CONTROL_PATHS = [".tasque/**", "tasque.config.json"];
 export const HIDING_FILES = [".gitignore"];
 
 /**
- * 契約の delete に書けないパス（保護パス、tasque の制御ファイルと設定、.gitignore）なら理由を返す。書けるなら null。
+ * パス（allow は glob）がガードで常に書き込みを拒否される対象（保護パス、tasque の制御ファイルと設定、.gitignore）なら、
+ * その種類を返す。対象でなければ null。契約の allow と delete に書かせないために使う。
+ * glob は書かれた要素の名前で照合するので、ワイルドカードで保護対象に当たりうる書き方までは拾わない（そちらはガードが拒否する）。
  */
-function deletePathError(p) {
+function guardedKind(p) {
   const lower = toNfcLowerPath(p);
-  if (isProtectedPath(lower)) return ".git・.claude の中や CLAUDE.md は消せない";
-  if (matchesAny(lower, CONTROL_PATHS)) return "tasque の制御ファイルと設定は消せない";
-  if (HIDING_FILES.includes(lower.split("/").at(-1))) return ".gitignore は消せない";
+  if (isProtectedPath(lower)) return ".git・.claude の中や CLAUDE.md";
+  if (matchesAny(lower, CONTROL_PATHS)) return "tasque の制御ファイルと設定";
+  if (HIDING_FILES.includes(lower.split("/").at(-1))) return ".gitignore";
   return null;
 }
 
@@ -127,7 +129,11 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
     }
 
     if (checkStringArray(task.allow, `${where}.allow`, err, { nonEmpty: true })) {
-      task.allow.forEach((g) => checkCanonical(g, `${where}.allow`, err));
+      for (const g of task.allow) {
+        checkCanonical(g, `${where}.allow`, err);
+        const kind = guardedKind(g);
+        if (kind) err(`${where}.allow`, `${g}: ${kind}は implementer が書き換えられないので、allow に書けない`);
+      }
     }
     if (checkStringArray(task.deny ?? [], `${where}.deny`, err)) {
       (task.deny ?? []).forEach((g) => checkCanonical(g, `${where}.deny`, err));
@@ -137,8 +143,8 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
     if (checkStringArray(task.delete ?? [], `${where}.delete`, err)) {
       for (const p of task.delete ?? []) {
         checkCanonical(p, `${where}.delete`, err, { glob: false });
-        const msg = deletePathError(p);
-        if (msg) err(`${where}.delete`, `${p}: ${msg}`);
+        const kind = guardedKind(p);
+        if (kind) err(`${where}.delete`, `${p}: ${kind}は消せない`);
       }
     }
 

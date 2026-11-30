@@ -29,6 +29,22 @@ test("tests が allow に含まれていると弾く", () => {
   assert.ok(hasError(validatePlan(plan), "allow に含まれている"));
 });
 
+test("ガードが常に拒否する対象は allow に書けない", () => {
+  for (const bad of [
+    ".claude/skills/**",
+    "packages/app/.Claude/**",
+    ".git/hooks/*",
+    "docs/CLAUDE.md",
+    ".tasque/**",
+    "tasque.config.json",
+    "src/.gitignore",
+  ]) {
+    const plan = example();
+    plan.tasks[0].allow.push(bad);
+    assert.ok(hasError(validatePlan(plan), `${bad}: `), bad);
+  }
+});
+
 test("deny で除外されたテストは allow 扱いにならない", () => {
   const plan = example();
   plan.tasks[0].allow.push("test/**");
