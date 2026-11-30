@@ -167,14 +167,14 @@ reviewer に渡す資料（要件の原文、タスク契約、エスカレー�
 
 各 reviewer のプロンプトに書くもの: 資料のパス（全文を読むよう伝える）、`<P>` の絶対パス、担当の1観点（ほかの観点は別の reviewer が見るので越境しないこと）、ラウンド番号。要件が issue でコメントの補足があれば、参考の情報としてプロンプトに足す。
 
-正確性を担当する reviewer は、テストで押さえていない振る舞いを「テスト未カバー: 」で始まる minor として挙げる。これは同じ箇所の blocker / major とまとめず、別の指摘として繰り越す（指摘を直しても、再発を検出するテストは増えないため）。
+テストで押さえていない振る舞いは、「テスト未カバー: 」で始まる minor として挙がる（正確性の reviewer は担当の差分全体について、どの観点の reviewer も自分が挙げた blocker / major の箇所について挙げる）。これは同じ箇所の blocker / major とまとめず、別の指摘として繰り越す（指摘を直しても、再発を検出するテストは増えないため）。
 
 指摘を集めて重複をまとめ、同じ問題を指しているものは1件にする。扱いは次の基準で決める。
 
 - **blocker / major**: 修正の対象。ただし、誤りだと判断した指摘はコードを読んで根拠を確かめたうえで却下し、却下の理由を控える
 - **minor / nit**: 直さずに繰越リストへ（PR 本文に書く）
 
-まとめた指摘は、扱いを決めたところで記録する。Write ツールで `<P>/.tasque/tmp/findings.json` に指摘の配列を書き、`cd "<P>" && node $S/record-review.mjs --run <run> --task <id> --round <1 か 2> --findings-file .tasque/tmp/findings.json` を実行する。1件の形は `{ "perspective": "要件"|"正確性"|"整合", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix", "disposition": "fix"|"rejected"|"carryover" }` で、`rejected` には `reject_reason` を付ける。指摘がなければ空配列で記録する。2ラウンド目も同じように記録する。`record-review.mjs` が 0 以外で終わったら、理由に従って findings.json を直してやり直す。記録できないまま先へ進まない。
+まとめた指摘は、扱いを決めたところで記録する。Write ツールで `<P>/.tasque/tmp/findings.json` に指摘の配列を書き、`cd "<P>" && node $S/record-review.mjs --run <run> --task <id> --round <1 か 2> --findings-file .tasque/tmp/findings.json` を実行する。1件の形は `{ "perspective": "要件"|"正確性"|"整合", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix", "disposition": "fix"|"rejected"|"carryover" }` で、`rejected` には `reject_reason` を付ける。指摘がなければ空配列で記録する。2ラウンド目も同じように記録する。`record-review.mjs` が 0 以外で終わったら、理由に従って findings.json を直してやり直す。記録できないまま先へ進まない。ただし、そのラウンドが記録済みという理由なら、やり直さない。記録済みの内容と違うところがあれば、下の `amend-review.mjs` で追記する。
 
 記録は書き換えられない。記録した後で扱いが変わったときは、Write ツールで `<P>/.tasque/tmp/amendments.json` に追記の配列を書き、`cd "<P>" && node $S/amend-review.mjs --run <run> --task <id> --amendments-file .tasque/tmp/amendments.json` を実行する。
 
