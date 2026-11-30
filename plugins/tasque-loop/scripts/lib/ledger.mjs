@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { git } from "./git.mjs";
-import { DISPOSITIONS, REVIEW_ROUNDS, SEVERITIES } from "./review.mjs";
+import { DISPOSITIONS, reviewRounds, SEVERITIES } from "./review.mjs";
 import { loadApproval, runPaths, taskFile } from "./run.mjs";
 
 /**
@@ -35,9 +35,7 @@ export function buildRecord(projectDir, run) {
 
   const tasks = plan.tasks.map((task) => {
     const history = readOptional(taskFile(projectDir, run, task.id, ".post-history.json")) ?? [];
-    const rounds = REVIEW_ROUNDS.map((round) => readOptional(taskFile(projectDir, run, task.id, `.review-${round}.json`)))
-      .filter((r) => r !== null)
-      .map((r) => r.findings);
+    const rounds = reviewRounds(projectDir, run, task.id).map((r) => r.findings);
     const all = rounds.flat();
     return {
       id: task.id,

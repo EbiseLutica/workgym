@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { matchesAny } from "./contract.mjs";
 import { loadConfig } from "./config.mjs";
 import { git } from "./git.mjs";
-import { REVIEW_ROUNDS } from "./review.mjs";
+import { REVIEW_ROUNDS, reviewRounds } from "./review.mjs";
 import { loadApproved, runPaths, taskFile } from "./run.mjs";
 
 /**
@@ -37,7 +37,8 @@ export function writeReviewPacket(projectDir, run, { task: taskId, round }) {
   }
 
   if (round === 2) {
-    const first = readRequired(taskFile(projectDir, run, taskId, ".review-1.json"), `${taskId} のラウンド 1 の記録がない`);
+    const first = reviewRounds(projectDir, run, taskId).find((r) => r.round === 1);
+    if (!first) throw new Error(`${taskId} のラウンド 1 の記録がない`);
     const targets = first.findings.filter((f) => f.disposition === "fix");
     sections.push(section("1ラウンド目の修正対象の指摘", fenced(JSON.stringify(targets, null, 2), "json")));
   }

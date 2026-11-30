@@ -129,7 +129,7 @@ implementer の報告の「結果」が `完了` なら次へ。`停止` なら�
 
 ここ（4-2）に限らず、4-3・4-4 の修正中に implementer が `停止` を返したときも同じに扱う。
 
-- **reviewer の指摘への異議**（「この指摘は誤り」など）: escalate しない。メインエージェントがコードを読んで判断する。異議が正しければその指摘を却下して理由を控え、誤っていれば根拠を添えて直させ直す。直させ直しは修正の回数に数える
+- **reviewer の指摘への異議**（「この指摘は誤り」など）: escalate しない。メインエージェントがコードを読んで判断する。異議が正しければその指摘を却下して、`amend-review.mjs` で理由とともに記録し（4-4）、誤っていれば根拠を添えて直させ直す。直させ直しは修正の回数に数える
 - **検査（verify）の結果への異議**（「テストが誤っている」「検査が誤っている」など）: メインエージェントは却下できない。合否は verify だけで決めるため。4-5 のエスカレーションへ
 - **契約では決められない点**（要件の解釈、許可リストの外の変更が必要、など）: 4-5 のエスカレーションへ
 
@@ -164,7 +164,14 @@ reviewer に渡す資料（要件の原文、タスク契約、エスカレー�
 - **blocker / major**: 修正の対象。ただし、誤りだと判断した指摘はコードを読んで根拠を確かめたうえで却下し、却下の理由を控える
 - **minor / nit**: 直さずに繰越リストへ（PR 本文に書く）
 
-まとめた指摘は、扱いを決めたところで記録する。Write ツールで `<P>/.tasque/tmp/findings.json` に指摘の配列を書き、`cd "<P>" && node $S/record-review.mjs --run <run> --task <id> --round <1 か 2> --findings-file .tasque/tmp/findings.json` を実行する。1件の形は `{ "perspective": "要件"|"正確性"|"整合", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix", "disposition": "fix"|"rejected"|"carryover" }` で、`rejected` には `reject_reason` を付ける。指摘がなければ空配列で記録する。2ラウンド目も同じように記録する。
+まとめた指摘は、扱いを決めたところで記録する。Write ツールで `<P>/.tasque/tmp/findings.json` に指摘の配列を書き、`cd "<P>" && node $S/record-review.mjs --run <run> --task <id> --round <1 か 2> --findings-file .tasque/tmp/findings.json` を実行する。1件の形は `{ "perspective": "要件"|"正確性"|"整合", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix", "disposition": "fix"|"rejected"|"carryover" }` で、`rejected` には `reject_reason` を付ける。指摘がなければ空配列で記録する。2ラウンド目も同じように記録する。`record-review.mjs` が 0 以外で終わったら、理由に従って findings.json を直してやり直す。記録できないまま先へ進まない。
+
+記録は書き換えられない。記録した後で扱いが変わったときは、Write ツールで `<P>/.tasque/tmp/amendments.json` に追記の配列を書き、`cd "<P>" && node $S/amend-review.mjs --run <run> --task <id> --amendments-file .tasque/tmp/amendments.json` を実行する。
+
+- 指摘を後から却下する（implementer の異議が正しかった、など）: `{ "round", "index", "reject_reason" }`。`index` はそのラウンドで記録した配列の 1 始まりの番号（後から足した指摘は、その後ろに続く）
+- 指摘を後から足す（2ラウンド目に出た範囲外の minor、進行中に気づいて繰り越す問題、など）: `{ "round", "finding" }`。`finding` の形は record-review と同じで、`disposition` は `carryover` か `rejected`
+
+繰り越すと決めたものは、必ずどちらかのスクリプトで記録する。PR のレビュー欄は記録だけから作るので、記録にないものは PR に載らない。
 
 修正の対象がなければレビューは終わり。あれば指摘をそのまま implementer に渡して直させ、post をもう一度通す。この post で落ちたときに直させる回数は、4-3 とは別に数え直して2回まで。
 
@@ -198,11 +205,11 @@ post の結果の `diff.changed` に挙がったパスから `diff.deleted` の�
 1. `.tasque/current` を消す
 2. `node $S/verify.mjs --run <run> --phase pr` を実行する。落ちたら結果を人間に見せて止める。`pr_size` だけが落ちた場合は、変更のうち受け入れテストが占める行数も添える（テストは承認時に人間が読んでいるので、超過を受け入れるかどうかの判断材料になる）。受け入れるかどうかは人間が決める
 3. verify pr が通ったら、基点が進んでいないかを確かめる。`git fetch origin <base>` のあと `git rev-list --count HEAD..refs/remotes/origin/<base>` を実行する。1 以上なら、進んでいるコミット数を人間に知らせ、PR 本文の「検証していないこと」に、その分を取り込んだ状態では確かめていないと書いて先へ進む。**このランでは基点を取り込まない（merge も rebase もしない）。** 取り込むと、承認時の基点からの差分に他人の変更が混ざり、verify pr の `scope`・`pr_size`・`tests_intact` が落ちうる。取り込んだ状態の確認は、PR の CI かマージ時に任せる。fetch できなければ、確かめられなかったことを「検証していないこと」に書く
-4. `git push -u origin HEAD` で push し、`gh pr create --base <base>` で PR を作る。`gh` や remote が使えなければ、コミットまでで止めてそう報告する。本文は、対象リポジトリに PR テンプレートがあればそれに沿って書く。本文に入れるもの:
+4. `git push -u origin HEAD` で push し、`gh pr create --base <base> --body-file <本文のパス>`（タイトルは `--title`）で PR を作る。`gh` や remote が使えなければ、コミットまでで止めてそう報告する。本文のうちレビュー欄を除いた部分を Write ツールで `<P>/.tasque/tmp/pr-draft.md` に書き、`cd "<P>" && node $S/render-pr-body.mjs --run <run> --body-file .tasque/tmp/pr-draft.md` を実行する。記録から作ったレビュー欄が末尾に足され、出来上がった本文のパスが標準出力に出る。そのパスを `--body-file` に渡す。レビューの記録が欠けていると exit 1 になるので、抜けたレビューや記録を済ませてからやり直す。レビュー欄を自分で書いて回避しない。対象リポジトリに PR テンプレートがあれば、pr-draft.md はそれに沿って書く。pr-draft.md に入れるもの:
    - 要件の要約（issue なら `Closes #<番号>`）
    - 読む順序: タスクの順にコミットと `title`・`goal`
    - 人間が決めたこと: `uncertain` の決定と、エスカレーションへの回答（原文のまま）
-   - レビュー: 各タスクのラウンド数、却下した指摘とその理由、繰越リスト
+   - レビュー欄は書かない（`render-pr-body.mjs` が末尾に足す。テンプレートにレビューの欄があれば、末尾を参照と書く）
    - verify pr の結果（全体テスト、サイズ、`diff.deleted` に挙がった削除したファイル）
    - 検証していないこと（必須）: アプリを起動しての動作確認、テストを書かなかったタスクの振る舞い、`test_cmd` が未設定で走らせていない全体テストなど。確かめていないことを具体的に書く。該当がなければ「なし」と書く。PR テンプレートに該当する欄がなければ足す
 5. セッションの指示に PR の帰属表記の指定があれば従う

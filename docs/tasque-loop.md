@@ -214,6 +214,8 @@ planner が契約と一緒に書く。人間は契約と一緒にテストもレ
   - 整合: 既存コードの流儀からの逸脱、既存ユーティリティの作り直し、不要な変更
   - スコープ・テストの合否・テストの不変・diff 量は verify が、テストの書き方は人間が見るので、reviewer の観点からは外す
 - 1ラウンド目で全指摘を重大度（blocker / major / minor / nit）つきで列挙する。blocker と major を implementer に直させる。minor と nit は繰越リストに回し、PR 本文に書く
+- 指摘は `record-review.mjs` で記録する。記録は書き換えず、後からの却下や指摘の追加は `amend-review.mjs` で追記する
+- PR 本文のレビュー欄は、`render-pr-body.mjs` が記録から作る。メインエージェントに書き写させると、繰越や却下が落ちても分からないため。全タスクの1ラウンド目と、修正対象があったタスクの2ラウンド目の記録がそろっていなければ失敗する
 - 受け入れテストは実装中に足せないので、テストが確かめていない振る舞いは、正確性の reviewer が「テスト未カバー: 」の minor として挙げ、繰越に残す。blocker / major の箇所が未カバーなら、その指摘とは別に残す
 - 2ラウンド目は、1ラウンド目の指摘が直ったかと回帰の blocker / major だけを見る
 - 2ラウンドで収まらなければ、人間にエスカレーションする
@@ -290,6 +292,7 @@ tasque-loop はワークツリーを作らない。Claude Code がセッショ�
 | エスカレーションと人間の回答 | `escalate.mjs`・`answer.mjs` | `escalations.json` |
 | post の試行（合否、落ちた check、スコープ外のパス） | `verify --phase post` | `tasks/<id>.post-history.json` |
 | reviewer の指摘（観点、重大度、扱い、却下の理由） | `record-review.mjs` | `tasks/<id>.review-<1か2>.json` |
+| レビューへの追記（後からの却下と指摘の追加） | `amend-review.mjs` | `tasks/<id>.review-amendments.json` |
 | PR のサイズ | `verify --phase pr` | `tasks/pr.json` |
 
 台帳には1ランを1ディレクトリで置く（`<プロジェクト名>/<run>/`）。`ledger.mjs --run <run>` は呼ぶたびに次の2つを書き直し、変化があればそのランのパスだけをコミットする。
