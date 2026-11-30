@@ -16,6 +16,7 @@ const CHECK =
 const T1 = {
   id: "T1",
   title: "T1 を作る",
+  summary: "s",
   goal: "src/impl.txt に ok と書く",
   depends_on: [],
   allow: ["src/**"],
@@ -33,7 +34,7 @@ async function setup() {
   const repo = makeRepo();
   await verifyBaseline(repo.dir);
   repo.put("test/check.mjs", CHECK);
-  approvePlan(repo.dir, { version: 1, run: RUN, request: "impl.txt に ok と書く", base: "main", tasks: [T1] });
+  approvePlan(repo.dir, { version: 1, run: RUN, summary: "s", request: "impl.txt に ok と書く", base: "main", tasks: [T1] });
   repo.git("add", "--", "test/check.mjs");
   repo.git("commit", "-q", "-m", "test: acceptance");
   await verifyPre(repo.dir, RUN, "T1");

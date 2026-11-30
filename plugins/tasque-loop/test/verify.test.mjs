@@ -23,6 +23,7 @@ const CHECK =
 const task = (id, extra = {}) => ({
   id,
   title: `${id} を作る`,
+  summary: "s",
   goal: "src/impl.txt に ok と書く",
   depends_on: [],
   allow: ["src/**"],
@@ -43,7 +44,7 @@ async function setup({ config, tasks = [task("T1")], files = {}, sub = "" } = {}
   await verifyBaseline(repo.dir);
   repo.put("test/check.mjs", CHECK);
   for (const t of tasks.flatMap((x) => x.tests)) if (t !== "test/check.mjs") repo.put(t, "process.exit(1);\n");
-  approvePlan(repo.dir, { version: 1, run: RUN, request: "impl.txt に ok と書く", base: "main", tasks });
+  approvePlan(repo.dir, { version: 1, run: RUN, summary: "s", request: "impl.txt に ok と書く", base: "main", tasks });
   repo.git("add", "--", ...tasks.flatMap((x) => x.tests));
   repo.git("commit", "-q", "-m", "test: acceptance");
   return repo;
@@ -456,7 +457,7 @@ test("delete: pr は契約どおりの削除を上限に数えず、宣言のな
 
 test("テストのないタスク: 契約・Red 確認・承認・pre・post・pr がテストのコミットなしで通る", async () => {
   const t = task("T1", { allow: ["docs/**"], tests: [], acceptance: [], goal: "docs/guide.md に導入手順を足す" });
-  const plan = { version: 1, run: RUN, request: "導入手順を書く", base: "main", tasks: [t] };
+  const plan = { version: 1, run: RUN, summary: "s", request: "導入手順を書く", base: "main", tasks: [t] };
   const { dir, put, git } = makeRepo({ files: { "docs/guide.md": "# guide\n" } });
   await verifyBaseline(dir);
   put(".tasque/plan.draft.json", JSON.stringify(plan));

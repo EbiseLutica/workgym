@@ -10,12 +10,14 @@ import { makeRepo } from "./helpers.mjs";
 const plan = () => ({
   version: 1,
   run: "r1",
+  summary: "s",
   request: "要件の原文です",
   base: "main",
   tasks: [
     {
       id: "T1",
       title: "t",
+      summary: "s",
       goal: "g",
       allow: ["src/**", "package-lock.json"],
       out_of_scope: [],

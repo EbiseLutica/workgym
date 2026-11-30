@@ -99,6 +99,7 @@ body {
   color: var(--foreground-strong);
   font-weight: 700;
 }
+.tv-summary,
 .tv-goal {
   color: var(--foreground);
   font-size: var(--text-ui);

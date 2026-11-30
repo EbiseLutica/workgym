@@ -60,11 +60,13 @@ JSON で書く。人間がそのまま読めるよう、整形して保存する
 
 - `version`: 1
 - `run`: ランの ID。英数字と `. _ -` のみ（例: `2026-11-25-a1b2`）
+- `summary`: ラン全体の要約。200文字以内
 - `request`: 受け取った機能要件の原文
 - `base`: ベースブランチ名
 - `tasks`: タスクの配列。各タスクは次を持つ
   - `id`: ラン内で一意。`T1` から連番。ファイル名にも使う
   - `title`、`goal`
+  - `summary`: タスクの要約。120文字以内。`goal` は implementer への仕様と完了の条件なので長くなりうる。人間が最初に読む要約を別に持ち、長さはスクリプトで検査する
   - `depends_on`: 予約フィールド。前方のタスク ID だけを書ける。運用してから使い道が出たときのために予約している。通常は `[]`
   - `allow`: implementer が書き換えてよいパスの glob
   - `deny`（任意）: `allow` の中で除外したいパスの glob
@@ -138,6 +140,7 @@ planner が契約と一緒に書く。人間は契約と一緒にテストもレ
 
 - ページは `plugins/tasque-loop/viewer/` の Vue アプリを、Vite で HTML 1枚（`viewer/dist/review.html`）にビルドしたもの。見た目は Lutica Design System の `tokens.css` と `bundle.css`（`viewer/vendor/lutica/` に写したもの）で付ける。フォントは積まず、OS のフォントで表示する
 - `render-review.mjs` が、下書きの契約・検査結果・Red 確認の結果・`tests` の各ファイルの中身を読み、ビルド済みの HTML の `<script type="application/json">` に埋め込んで `.tasque/tmp/review.html` に書く。LLM は HTML を書かず、中身も読まない
+- 一覧には、ランとタスクの `summary` を出し、要件の原文は折りたたむ。タスクの詳細には `summary` と `goal` の全文を出す（`goal` は承認する契約そのものなので折りたたまない）
 - 埋め込む JSON の `<` はすべて `<` にして、`</script>` でデータの外に抜けられないようにする。ページは文字列を Vue のテンプレートでテキストとして出し、テストコードは highlight.js のエスケープ済みの出力だけを HTML として差し込む
 - テストファイルは、正規形でプロジェクトの中にあるパスだけを読む。200 KiB を超える分は省き、省いたことを表示する
 - 検査結果や Red 確認のハッシュが今の契約とテストに一致しないとき（その後に書き換えられた）は、承認できない旨を表示する

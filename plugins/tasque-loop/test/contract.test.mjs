@@ -12,6 +12,23 @@ test("例の契約は draft として妥当", () => {
   assert.deepEqual(validatePlan(example()), []);
 });
 
+test("summary はランとタスクの両方に必須で、上限を超えると弾く（上限ちょうどは通す。サロゲートペアは1文字）", () => {
+  for (const [limit, set] of [
+    [200, (plan, v) => (plan.summary = v)],
+    [120, (plan, v) => (plan.tasks[0].summary = v)],
+  ]) {
+    const check = (v) => {
+      const plan = example();
+      set(plan, v);
+      return validatePlan(plan).filter((e) => e.includes("summary"));
+    };
+    assert.deepEqual(check("𠮷".repeat(limit)), []);
+    assert.equal(check("あ".repeat(limit + 1)).length, 1);
+    assert.equal(check(undefined).length, 1);
+    assert.equal(check("  ").length, 1);
+  }
+});
+
 test("未決定の uncertain があると ready では弾く", () => {
   const errors = validatePlan(example(), { stage: "ready" });
   assert.ok(hasError(errors, "未決定"));
