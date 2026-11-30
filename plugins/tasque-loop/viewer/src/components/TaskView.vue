@@ -7,6 +7,8 @@ defineProps({ task: { type: Object, required: true } });
 <template>
   <section class="lu-card lu-stack lu-stack--gap-2">
     <h2 class="tv-section-title">{{ task.id }}: {{ task.title }}</h2>
+    <p class="tv-summary tv-prewrap">{{ task.summary ?? "（要約なし）" }}</p>
+    <h3 class="tv-label">仕様（goal）</h3>
     <p class="tv-goal tv-prewrap">{{ task.goal }}</p>
     <p class="tv-dim">
       上限 {{ task.max_diff?.lines }} 行 / {{ task.max_diff?.files }} ファイル

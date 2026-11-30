@@ -5,12 +5,14 @@
   "check": { "ok": true, "errors": [] },
   "red": { "warnings": ["T2: `npm test -- cli` — ⚠ 実装前から通った"] },
   "run": "2026-11-27-a1b2",
+  "summary": "設定ファイルを読み込み、場所を引数で差し替えられるようにする。",
   "request": "設定ファイル tasque.config.json を読めるようにしてほしい。\nキーが足りないときは既定値で動くこと。",
   "base": "main",
   "tasks": [
     {
       "id": "T1",
       "title": "設定ファイルの読み込みを追加",
+      "summary": "設定ファイルを読み込み、足りないキーは既定値で動くようにする。",
       "goal": "tasque.config.json を読み、未指定のキーは既定値で補う",
       "depends_on": [],
       "allow": ["src/config/**", "src/index.ts"],
@@ -38,6 +40,7 @@
     {
       "id": "T2",
       "title": "--config 引数で設定ファイルの場所を指定できるようにする",
+      "summary": "読み込む設定ファイルを --config で指定できるようにする。",
       "goal": "CLI 引数 --config <path> で読み込む設定ファイルを差し替えられる",
       "depends_on": [],
       "allow": ["src/cli.ts"],
@@ -56,6 +59,7 @@
     {
       "id": "T3",
       "title": "README に設定ファイルの説明を足す",
+      "summary": "README に設定のキーと既定値を載せる。",
       "goal": "README の「設定」節に、tasque.config.json のキーと既定値の一覧を足す",
       "depends_on": [],
       "allow": ["README.md"],

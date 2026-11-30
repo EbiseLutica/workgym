@@ -16,6 +16,11 @@ export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const TASK_ID = RUN_ID;
 
 /**
+ * summary の文字数の上限。summary はレビュー用のページで人間が最初に読む要約で、長くなると要約の役に立たないので検査する。
+ */
+export const SUMMARY_LIMITS = { plan: 200, task: 120 };
+
+/**
  * パスが glob のいずれかに一致するかを返す。パスはプロジェクトルートからの POSIX 相対パスを前提とする。
  */
 export function matchesAny(path, globs) {
@@ -76,13 +81,15 @@ export const CONTROL_PATHS = [".tasque/**", "tasque.config.json"];
 export const HIDING_FILES = [".gitignore"];
 
 /**
- * 契約の delete に書けないパス（保護パス、tasque の制御ファイルと設定、.gitignore）なら理由を返す。書けるなら null。
+ * パス（allow は glob）がガードで常に書き込みを拒否される対象（保護パス、tasque の制御ファイルと設定、.gitignore）なら、
+ * その種類を返す。対象でなければ null。契約の allow と delete に書かせないために使う。
+ * glob は書かれた要素の名前で照合するので、ワイルドカードで保護対象に当たりうる書き方までは拾わない（そちらはガードが拒否する）。
  */
-function deletePathError(p) {
+function guardedKind(p) {
   const lower = toNfcLowerPath(p);
-  if (isProtectedPath(lower)) return ".git・.claude の中や CLAUDE.md は消せない";
-  if (matchesAny(lower, CONTROL_PATHS)) return "tasque の制御ファイルと設定は消せない";
-  if (HIDING_FILES.includes(lower.split("/").at(-1))) return ".gitignore は消せない";
+  if (isProtectedPath(lower)) return ".git・.claude の中や CLAUDE.md";
+  if (matchesAny(lower, CONTROL_PATHS)) return "tasque の制御ファイルと設定";
+  if (HIDING_FILES.includes(lower.split("/").at(-1))) return ".gitignore";
   return null;
 }
 
@@ -102,6 +109,7 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
   if (isNonEmptyString(plan.run) && !RUN_ID.test(plan.run)) {
     err("run", "英数字と . _ - だけで構成する（ディレクトリ名に使うため）");
   }
+  checkSummary(plan.summary, SUMMARY_LIMITS.plan, "summary", err);
   if (!Array.isArray(plan.tasks) || plan.tasks.length === 0) {
     err("tasks", "1件以上の配列が必要");
     return errors;
@@ -119,6 +127,7 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
     for (const key of ["title", "goal"]) {
       if (!isNonEmptyString(task[key])) err(where, `${key} が必要`);
     }
+    checkSummary(task.summary, SUMMARY_LIMITS.task, `${where}.summary`, err);
 
     // depends_on は予約フィールド。実行順には使わず、参照先が前方のタスクであることだけを確かめる
     checkStringArray(task.depends_on ?? [], `${where}.depends_on`, err);
@@ -127,7 +136,11 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
     }
 
     if (checkStringArray(task.allow, `${where}.allow`, err, { nonEmpty: true })) {
-      task.allow.forEach((g) => checkCanonical(g, `${where}.allow`, err));
+      for (const g of task.allow) {
+        checkCanonical(g, `${where}.allow`, err);
+        const kind = guardedKind(g);
+        if (kind) err(`${where}.allow`, `${g}: ${kind}は implementer が書き換えられないので、allow に書けない`);
+      }
     }
     if (checkStringArray(task.deny ?? [], `${where}.deny`, err)) {
       (task.deny ?? []).forEach((g) => checkCanonical(g, `${where}.deny`, err));
@@ -137,8 +150,8 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
     if (checkStringArray(task.delete ?? [], `${where}.delete`, err)) {
       for (const p of task.delete ?? []) {
         checkCanonical(p, `${where}.delete`, err, { glob: false });
-        const msg = deletePathError(p);
-        if (msg) err(`${where}.delete`, `${p}: ${msg}`);
+        const kind = guardedKind(p);
+        if (kind) err(`${where}.delete`, `${p}: ${kind}は消せない`);
       }
     }
 
@@ -255,6 +268,12 @@ function isObject(v) {
 
 function isNonEmptyString(v) {
   return typeof v === "string" && v.trim().length > 0;
+}
+
+function checkSummary(v, limit, where, err) {
+  if (!isNonEmptyString(v)) return err(where, "空でない文字列が必要");
+  const length = [...v].length;
+  if (length > limit) err(where, `${length} 文字ある。${limit} 文字以内の1〜2文にする（細かい仕様は goal に書く）`);
 }
 
 function checkStringArray(v, where, err, { nonEmpty = false } = {}) {

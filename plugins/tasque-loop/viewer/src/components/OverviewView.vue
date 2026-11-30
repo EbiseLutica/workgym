@@ -10,8 +10,12 @@ const redWarned = (task) => (task.acceptance ?? []).some((a) => a.result && a.re
 
 <template>
   <section class="lu-stack lu-stack--gap-2">
-    <h2 class="tv-section-title">要件</h2>
-    <p class="tv-prewrap">{{ data.request ?? "（要件なし）" }}</p>
+    <h2 class="tv-section-title">概要</h2>
+    <p class="tv-prewrap">{{ data.summary ?? "（要約なし）" }}</p>
+    <details class="tv-details">
+      <summary>要件の原文</summary>
+      <p class="tv-prewrap">{{ data.request ?? "（要件なし）" }}</p>
+    </details>
   </section>
 
   <section class="lu-stack lu-stack--gap-3">
@@ -27,7 +31,7 @@ const redWarned = (task) => (task.acceptance ?? []).some((a) => a.result && a.re
         <span class="tv-task-id">{{ t.id }}</span>
         <span class="tv-task-title">{{ t.title }}</span>
       </span>
-      <span class="tv-goal">{{ t.goal }}</span>
+      <span class="tv-summary">{{ t.summary ?? "（要約なし）" }}</span>
       <span class="lu-stack lu-stack--horizontal lu-stack--wrap lu-stack--gap-1">
         <span v-if="t.tests.length === 0" class="lu-chip lu-chip--warning">テストなし</span>
         <span v-else class="lu-chip lu-chip--dimmed">テスト {{ t.tests.length }}</span>

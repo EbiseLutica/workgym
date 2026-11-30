@@ -74,7 +74,7 @@ export function collectReviewData(projectDir, { now = new Date() } = {}) {
   try {
     plan = JSON.parse(readFileSync(paths.draft, "utf8"));
   } catch (e) {
-    return { ...base, run: null, request: null, base: null, tasks: [], error: `.tasque/plan.draft.json: ${e.message}` };
+    return { ...base, run: null, summary: null, request: null, base: null, tasks: [], error: `.tasque/plan.draft.json: ${e.message}` };
   }
 
   const tasks = (Array.isArray(plan.tasks) ? plan.tasks : []).map((task) => {
@@ -88,7 +88,8 @@ export function collectReviewData(projectDir, { now = new Date() } = {}) {
       tests: (Array.isArray(task.tests) ? task.tests : []).map((t) => readTest(projectDir, t)),
     };
   });
-  return { ...base, run: plan.run ?? null, request: plan.request ?? null, base: plan.base ?? null, tasks };
+  const { run = null, summary = null, request = null } = plan;
+  return { ...base, run, summary, request, base: plan.base ?? null, tasks };
 }
 
 /**

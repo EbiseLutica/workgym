@@ -1,12 +1,14 @@
 {
   "version": 1,
   "run": "2026-11-25-a1b2",
+  "summary": "設定ファイルを読み込み、場所を引数で差し替えられるようにする。",
   "request": "設定ファイル tasque.config.json を読めるようにしてほしい。キーが足りないときは既定値で動くこと。",
   "base": "main",
   "tasks": [
     {
       "id": "T1",
       "title": "設定ファイルの読み込みを追加",
+      "summary": "設定ファイルを読み込み、足りないキーは既定値で動くようにする。",
       "goal": "tasque.config.json を読み、未指定のキーは既定値で補う",
       "depends_on": [],
       "allow": ["src/config/**", "src/index.ts"],
@@ -31,6 +33,7 @@
     {
       "id": "T2",
       "title": "--config 引数で設定ファイルの場所を指定できるようにする",
+      "summary": "読み込む設定ファイルを --config で指定できるようにする。",
       "goal": "CLI 引数 --config <path> で読み込む設定ファイルを差し替えられる",
       "depends_on": ["T1"],
       "allow": ["src/cli.ts"],

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadApproved, taskFile } from "./run.mjs";
 
@@ -6,17 +6,15 @@ export const REVIEW_ROUNDS = [1, 2];
 export const PERSPECTIVES = ["要件", "正確性", "整合"];
 export const SEVERITIES = ["blocker", "major", "minor", "nit"];
 export const DISPOSITIONS = ["fix", "rejected", "carryover"];
-export const FOUND_BY = ["並列:要件", "並列:正確性", "並列:整合", "1体"];
 
-const FINDING_KEYS = ["perspective", "severity", "location", "problem", "fix", "disposition", "reject_reason", "found_by"];
+const FINDING_KEYS = ["perspective", "severity", "location", "problem", "fix", "disposition", "reject_reason"];
 const TEXT_KEYS = ["location", "problem", "fix"];
 
 /**
  * 指摘の配列の形を確かめ、問題の一覧を返す。空の配列は指摘なしとして正しい。
- * 決められた以外のキーと、空の文字列は不正とする。found_by は FOUND_BY の重複なしの空でない配列で、
- * ラウンド 2 では 1体 を含めない（2ラウンド目は1体を起動しない）。
+ * 決められた以外のキーと、空の文字列は不正とする。
  */
-export function findingErrors(findings, round) {
+export function findingErrors(findings) {
   if (!Array.isArray(findings)) return ["指摘は配列にする"];
   const errors = [];
   findings.forEach((f, i) => {
@@ -40,13 +38,6 @@ export function findingErrors(findings, round) {
     if (f.disposition === "rejected" && f.reject_reason === undefined) {
       errors.push(`${where}: disposition が rejected なら reject_reason が必要`);
     }
-    if (!Array.isArray(f.found_by) || f.found_by.length === 0) {
-      errors.push(`${where}: found_by は空でない配列にする`);
-    } else {
-      if (f.found_by.some((v) => !FOUND_BY.includes(v))) errors.push(`${where}: found_by は ${FOUND_BY.join("|")} のどれか`);
-      if (new Set(f.found_by).size !== f.found_by.length) errors.push(`${where}: found_by に同じ値を重ねない`);
-      if (round === 2 && f.found_by.includes("1体")) errors.push(`${where}: ラウンド 2 の found_by に 1体 は使えない`);
-    }
   });
   return errors;
 }
@@ -62,7 +53,7 @@ export function recordReview(projectDir, run, { task, round, findings }, { now =
   if (!REVIEW_ROUNDS.includes(round)) throw new Error(`round が不正: ${round}`);
   const plan = loadApproved(projectDir, run);
   if (!plan.tasks.some((t) => t.id === task)) throw new Error(`run ${run} にタスク ${task} はない`);
-  const errors = findingErrors(findings, round);
+  const errors = findingErrors(findings);
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
   const file = taskFile(projectDir, run, task, `.review-${round}.json`);
@@ -76,3 +67,62 @@ export function recordReview(projectDir, run, { task, round, findings }, { now =
   writeFileSync(file, JSON.stringify(entry, null, 2) + "\n", { flag: "wx" });
   return entry;
 }
+
+/**
+ * 記録済みのレビューへの追記を tasks/<id>.review-amendments.json に足す。元の記録は書き換えない。
+ * 追記は次の2種類の配列で渡す。
+ * - 却下: { round, index, reject_reason }。index はそのラウンドの指摘（追記を反映した一覧）の 1 始まりの番号
+ * - 追加: { round, finding }。finding は指摘1件で、disposition は rejected か carryover（直す指摘は後から足せない）
+ * どれか1件でも不正なら何も書かず例外。
+ */
+export function amendReview(projectDir, run, { task, amendments }, { now = new Date() } = {}) {
+  const plan = loadApproved(projectDir, run);
+  if (!plan.tasks.some((t) => t.id === task)) throw new Error(`run ${run} にタスク ${task} はない`);
+  if (!Array.isArray(amendments) || amendments.length === 0) throw new Error("追記は空でない配列にする");
+
+  const rounds = reviewRounds(projectDir, run, task);
+  const entries = amendments.map((a, i) => {
+    const fail = (message) => {
+      throw new Error(`追記 ${i + 1}: ${message}`);
+    };
+    const target = rounds.find((r) => r.round === a?.round) ?? fail(`ラウンド ${a?.round} の記録がない`);
+    if ("finding" in a) {
+      const errors = findingErrors([a.finding]);
+      if (errors.length > 0) fail(errors.join("。"));
+      if (a.finding.disposition === "fix") fail("追加する指摘の disposition は rejected か carryover にする");
+      // 同じ呼び出しの後ろの追記が、ここで足した指摘を番号で指せるようにする
+      target.findings.push(a.finding);
+      return { round: a.round, finding: a.finding };
+    }
+    if (!Number.isInteger(a.index) || a.index < 1 || a.index > target.findings.length) {
+      fail(`index は 1〜${target.findings.length} の整数にする`);
+    }
+    if (!isText(a.reject_reason)) fail("reject_reason は空でない文字列にする");
+    return { round: a.round, index: a.index, reject_reason: a.reject_reason };
+  });
+
+  const file = amendmentsFile(projectDir, run, task);
+  const list = [...readList(file), ...entries.map((e) => ({ recorded_at: now.toISOString(), ...e }))];
+  writeFileSync(file, JSON.stringify(list, null, 2) + "\n");
+  return entries;
+}
+
+/**
+ * タスクのレビューを、追記を反映した { round, findings } の配列（ラウンド順、記録のあるラウンドだけ）で返す。
+ */
+export function reviewRounds(projectDir, run, task) {
+  const rounds = REVIEW_ROUNDS.flatMap((round) => {
+    const file = taskFile(projectDir, run, task, `.review-${round}.json`);
+    return existsSync(file) ? [{ round, findings: JSON.parse(readFileSync(file, "utf8")).findings }] : [];
+  });
+  for (const a of readList(amendmentsFile(projectDir, run, task))) {
+    const { findings } = rounds.find((r) => r.round === a.round);
+    if ("finding" in a) findings.push(a.finding);
+    else findings[a.index - 1] = { ...findings[a.index - 1], disposition: "rejected", reject_reason: a.reject_reason };
+  }
+  return rounds;
+}
+
+const amendmentsFile = (projectDir, run, task) => taskFile(projectDir, run, task, ".review-amendments.json");
+
+const readList = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : []);
