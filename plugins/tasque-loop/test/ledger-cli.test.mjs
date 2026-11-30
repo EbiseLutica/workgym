@@ -116,14 +116,13 @@ function breakLedgerCommit(s) {
 /**
  * 指摘を1件作る。rejected なら reject_reason も付ける。
  */
-const f = (severity, disposition, found_by, extra = {}) => ({
+const f = (severity, disposition, extra = {}) => ({
   perspective: "正確性",
   severity,
   location: "src/config/index.ts:1",
   problem: "p",
   fix: "f",
   disposition,
-  found_by,
   ...(disposition === "rejected" ? { reject_reason: "r" } : {}),
   ...extra,
 });
@@ -155,16 +154,15 @@ function populate(s) {
   );
 
   review(s, "T1", 1, [
-    f("blocker", "fix", ["並列:正確性", "1体"]), // 両方
-    f("major", "rejected", ["1体", "並列:要件", "並列:整合"]), // 両方・却下
-    f("major", "fix", ["並列:要件"]), // 並列だけ
-    f("minor", "carryover", ["並列:整合", "並列:正確性"]), // 並列だけ
-    f("minor", "rejected", ["並列:整合"]), // 並列だけ・却下
-    f("nit", "rejected", ["1体"], { perspective: "整合" }), // 1体だけ・却下
-    f("major", "fix", ["1体"]), // 1体だけ
+    f("blocker", "fix"), // 両方
+    f("major", "rejected"), // 両方・却下
+    f("major", "fix"), // 並列だけ
+    f("minor", "carryover"), // 並列だけ
+    f("minor", "rejected"), // 並列だけ・却下
+    f("nit", "rejected", { perspective: "整合" }), // 1体だけ・却下
+    f("major", "fix"), // 1体だけ
   ]);
-  // 2ラウンド目は出どころ別の集計に数えない
-  review(s, "T1", 2, [f("major", "fix", ["並列:正確性"]), f("minor", "rejected", ["並列:要件"])]);
+  review(s, "T1", 2, [f("major", "fix"), f("minor", "rejected")]);
 
   writeFileSync(
     join(tasks, "pr.json"),
@@ -199,22 +197,7 @@ const emptyReview = {
   by_severity: { blocker: 0, major: 0, minor: 0, nit: 0 },
   by_disposition: { fix: 0, rejected: 0, carryover: 0 },
   late: 0,
-  found_by: {
-    both: { count: 0, rejected: 0 },
-    parallel_only: { count: 0, rejected: 0 },
-    single_only: { count: 0, rejected: 0 },
-  },
 };
-
-/**
- * 台帳 CLI を実行し、書かれた記録からタスクごとの review の found_by を取り出す。
- */
-function foundByOf(s) {
-  const r = s.ledger();
-  assert.equal(r.status, 0, r.stderr);
-  const record = JSON.parse(readFileSync(s.recordPath(), "utf8"));
-  return Object.fromEntries(record.tasks.map((t) => [t.id, t.review.found_by]));
-}
 
 // ---- 正常系: --run で台帳に記録される ----
 
@@ -243,11 +226,6 @@ test("正常系: --run はランの集計を <プロジェクト>/<run>/record.j
           by_severity: { blocker: 1, major: 4, minor: 3, nit: 1 },
           by_disposition: { fix: 4, rejected: 4, carryover: 1 },
           late: 2,
-          found_by: {
-            both: { count: 2, rejected: 1 },
-            parallel_only: { count: 3, rejected: 1 },
-            single_only: { count: 2, rejected: 1 },
-          },
         },
       },
       {
@@ -347,53 +325,19 @@ test("正常系: ランの記録が変わっていなければ、--run はコミ
   assert.equal(s.lgit("status", "--porcelain").trim(), "");
 });
 
-test("正常系: 出どころ別の集計は1ラウンド目の指摘だけを、両方・並列だけ・1体だけに分けて数え、それぞれの却下を数える", async () => {
-  const s = await setup();
-  const round1 = {
-    "両方: 並列1体と1体": f("major", "fix", ["並列:要件", "1体"]),
-    "両方: 並列3体と1体・却下": f("minor", "rejected", ["並列:要件", "並列:正確性", "並列:整合", "1体"]),
-    "両方: 1体を先に書いても同じ": f("nit", "carryover", ["1体", "並列:整合"]),
-    "並列だけ: 1体": f("major", "fix", ["並列:正確性"]),
-    "並列だけ: 2体・却下": f("major", "rejected", ["並列:正確性", "並列:整合"]),
-    "1体だけ・却下": f("nit", "rejected", ["1体"]),
-    "1体だけ・もう1件の却下": f("minor", "rejected", ["1体"]),
-    "1体だけ": f("blocker", "fix", ["1体"]),
-  };
-  review(s, "T1", 1, Object.values(round1));
-  const round2NotCounted = [f("major", "fix", ["並列:要件"]), f("minor", "rejected", ["並列:整合", "並列:正確性"])];
-  review(s, "T1", 2, round2NotCounted);
-
-  const byTask = foundByOf(s);
-  assert.deepEqual(byTask.T1, {
-    both: { count: 3, rejected: 1 },
-    parallel_only: { count: 2, rejected: 1 },
-    single_only: { count: 3, rejected: 2 },
-  });
-  assert.deepEqual(byTask.T2, emptyReview.found_by);
-});
-
-test("正常系: found_by のない古い指摘（変更前の review-1.json）は、出どころ別のどの分類にも数えない", async () => {
+test("正常系: found_by を持つ過去の記録も、そのまま集計できる", async () => {
   const s = await setup();
   const tasks = join(s.paths.dir, "tasks");
   mkdirSync(tasks, { recursive: true });
-  const { found_by: _a, ...legacyFix } = f("major", "fix", []);
-  const { found_by: _b, ...legacyRejected } = f("minor", "rejected", []);
-  const writeRound1 = (task, findings) =>
-    writeFileSync(
-      join(tasks, `${task}.review-1.json`),
-      JSON.stringify({ run: s.plan.run, task, round: 1, recorded_at: "2026-11-25T00:00:00.000Z", findings }),
-    );
-  // T1 は古い指摘だけ、T2 は古い指摘と found_by のある指摘が混ざっている
-  writeRound1("T1", [legacyFix, legacyRejected]);
-  writeRound1("T2", [legacyFix, legacyRejected, f("major", "rejected", ["並列:要件", "1体"]), f("major", "fix", ["1体"])]);
+  writeFileSync(
+    join(tasks, "T1.review-1.json"),
+    JSON.stringify({ run: s.plan.run, task: "T1", round: 1, findings: [f("major", "fix", { found_by: ["1体"] })] }),
+  );
 
-  const byTask = foundByOf(s);
-  assert.deepEqual(byTask.T1, emptyReview.found_by);
-  assert.deepEqual(byTask.T2, {
-    both: { count: 1, rejected: 1 },
-    parallel_only: { count: 0, rejected: 0 },
-    single_only: { count: 1, rejected: 0 },
-  });
+  const r = s.ledger();
+  assert.equal(r.status, 0, r.stderr);
+  const { review: summary } = JSON.parse(readFileSync(s.recordPath(), "utf8")).tasks[0];
+  assert.deepEqual(summary.by_disposition, { fix: 1, rejected: 0, carryover: 0 });
 });
 
 test("正常系: 台帳のリポジトリに名前とメールの設定があればそれを使い、無関係のファイルや別のランの未コミットのファイルには触れず、そのランのパスだけをコミットする", async () => {
