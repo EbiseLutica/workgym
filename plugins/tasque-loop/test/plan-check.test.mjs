@@ -67,6 +67,16 @@ test("差し戻し後に直せば止めるのを許す", () => {
   assert.deepEqual([status().ok, status().attempts], [true, 2]);
 });
 
+test("検査が通った後に同じ planner を再開したら、差し戻しの回数を数え直す", () => {
+  const { stop, status, rewrite } = setup(invalid());
+  stop();
+  rewrite(example());
+  stop();
+  rewrite(invalid());
+  assert.equal(stop()?.decision, "block");
+  assert.equal(status().attempts, 1);
+});
+
 test("差し戻しは上限までで、超えたら gave_up を残して止めるのを許す", () => {
   const { stop, status } = setup(invalid());
   assert.equal(stop()?.decision, "block");

@@ -79,7 +79,8 @@ export function decidePlannerStop(input, { projectDir, maxAttempts = MAX_ATTEMPT
   const paths = draftPaths(projectDir);
   const previous = readJson(paths.check);
   const sameAgent = previous && input.agent_id && previous.agent_id === input.agent_id;
-  const attempts = (sameAgent ? previous.attempts : 0) + 1;
+  // 検査が通った後に同じ planner を再開した場合は、差し戻しの回数を数え直す
+  const attempts = (sameAgent && !previous.ok ? previous.attempts : 0) + 1;
   const errors = checkDraft(projectDir, paths.draft);
   const ok = errors.length === 0;
 
