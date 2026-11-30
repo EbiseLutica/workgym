@@ -27,6 +27,7 @@
 - `review-feedback.mjs --verdict changes_requested|approved --text-file <パス>`: 契約の下書きへの人間のレビュー（原文）
 - `escalate.mjs` / `answer.mjs --answer-file <パス>`: implementer のエスカレーションと人間の回答
 - `record-review.mjs --run <run> --task <id> --round <1|2> --findings-file <パス>`: reviewer の指摘とその扱い
+- `review-packet.mjs --run <run> --task <id> --round <1|2>`: 記録ではなく、reviewer に読ませる資料（契約・要件・post の結果・差分）を `.tasque/tmp/` に書く
 - `verify --phase post`: post の試行履歴（`tasks/<id>.post-history.json`）
 - `ledger.mjs --run <run>`: 台帳へのランの記録（`raw/` と `record.json`）。呼ぶたびに今の内容に置き換えて、変化があればそのランのパスだけをコミットする。承認済みでない、台帳が使えない、コミットに失敗したときは exit 1。コミットに失敗したら、もう一度呼べばその時点の内容でコミットされる
 
