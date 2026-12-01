@@ -105,6 +105,30 @@ body {
   font-size: var(--text-ui);
 }
 
+.tv-markdown {
+  overflow-wrap: anywhere;
+}
+.tv-markdown > :first-child {
+  margin-top: 0;
+}
+.tv-markdown > :last-child {
+  margin-bottom: 0;
+}
+.tv-markdown :is(p, ul, ol, pre, blockquote, table) {
+  margin-block: var(--space-2);
+}
+.tv-markdown :is(li > ul, li > ol, li > p) {
+  margin-block: var(--space-1);
+}
+.tv-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-ui);
+}
+.tv-markdown table {
+  display: block;
+  overflow-x: auto;
+}
+
 .tv-cmd {
   margin: 0;
   overflow-wrap: anywhere;
