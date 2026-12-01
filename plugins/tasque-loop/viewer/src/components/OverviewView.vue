@@ -1,4 +1,6 @@
 <script setup>
+import MarkdownText from "./MarkdownText.vue";
+
 defineProps({ data: { type: Object, required: true } });
 defineEmits(["open"]);
 
@@ -11,7 +13,7 @@ const redWarned = (task) => (task.acceptance ?? []).some((a) => a.result && a.re
 <template>
   <section class="lu-stack lu-stack--gap-2">
     <h2 class="tv-section-title">概要</h2>
-    <p class="tv-prewrap">{{ data.summary ?? "（要約なし）" }}</p>
+    <MarkdownText :source="data.summary ?? '（要約なし）'" />
     <details class="tv-details">
       <summary>要件の原文</summary>
       <p class="tv-prewrap">{{ data.request ?? "（要件なし）" }}</p>

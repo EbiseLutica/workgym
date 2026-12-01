@@ -1,5 +1,6 @@
 <script setup>
 import CodeBlock from "./CodeBlock.vue";
+import MarkdownText from "./MarkdownText.vue";
 
 defineProps({ task: { type: Object, required: true } });
 </script>
@@ -9,7 +10,7 @@ defineProps({ task: { type: Object, required: true } });
     <h2 class="tv-section-title">{{ task.id }}: {{ task.title }}</h2>
     <p class="tv-summary tv-prewrap">{{ task.summary ?? "（要約なし）" }}</p>
     <h3 class="tv-label">仕様（goal）</h3>
-    <p class="tv-goal tv-prewrap">{{ task.goal }}</p>
+    <MarkdownText class="tv-goal" :source="task.goal ?? ''" />
     <p class="tv-dim">
       上限 {{ task.max_diff?.lines }} 行 / {{ task.max_diff?.files }} ファイル
       <template v-if="task.depends_on?.length"> ・ 依存 {{ task.depends_on.join(", ") }}</template>

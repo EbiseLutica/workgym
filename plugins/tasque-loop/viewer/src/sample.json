@@ -5,7 +5,7 @@
   "check": { "ok": true, "errors": [] },
   "red": { "warnings": ["T2: `npm test -- cli` — ⚠ 実装前から通った"] },
   "run": "2026-11-27-a1b2",
-  "summary": "設定ファイルを読み込み、場所を引数で差し替えられるようにする。",
+  "summary": "**設定ファイル**を読み込み、場所を `--config` で差し替えられるようにする。",
   "request": "設定ファイル tasque.config.json を読めるようにしてほしい。\nキーが足りないときは既定値で動くこと。",
   "base": "main",
   "tasks": [
@@ -13,7 +13,7 @@
       "id": "T1",
       "title": "設定ファイルの読み込みを追加",
       "summary": "設定ファイルを読み込み、足りないキーは既定値で動くようにする。",
-      "goal": "tasque.config.json を読み、未指定のキーは既定値で補う",
+      "goal": "- `tasque.config.json` を読み、未指定のキーは既定値で補う\n- 次の場合はエラーにする\n  - JSON として読めない\n  - 値の型が違う\n\n```ts\nloadConfig(options: Options): Config\n```",
       "depends_on": [],
       "allow": ["src/config/**", "src/index.ts"],
       "deny": ["src/config/generated/**"],
