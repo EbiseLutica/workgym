@@ -9,7 +9,7 @@ export const PLANNER = "tasque-loop:planner";
 export const MAX_ATTEMPTS = 3;
 
 /**
- * planner が書く契約の下書きと、その検査結果・Red 確認結果・人間のレビュー結果の置き場所。
+ * planner が書く契約の下書きと、その検査結果・Red 確認結果・人間と plan-reviewer のレビュー結果の置き場所。
  * 検査結果はメインエージェントが「planner の契約が draft として妥当か」を知るために読む。
  */
 export function draftPaths(projectDir) {
@@ -20,6 +20,7 @@ export function draftPaths(projectDir) {
     check: join(dir, "plan.draft.check.json"),
     red: join(dir, "plan.draft.red.json"),
     reviews: join(dir, "plan.draft.reviews.json"),
+    planReview: join(dir, "plan.draft.plan-review.json"),
   };
 }
 

@@ -25,7 +25,7 @@ tools: Read, Glob, Grep, Write, Edit, mcp__plugin_tasque-loop_fs__delete_file
   - `tests`: このタスクの受け入れテストのファイル（glob は使わず1ファイルずつ書く）。どのタスクの `allow` にも一致してはいけず、同じファイルを2つのタスクに挙げてもいけない。テストを書かないタスクは `[]`（下の「テストを書く対象」）
   - `acceptance`: `{ "cmd": 実行コマンド, "why": 何を確かめるか, "cwd": 作業ディレクトリ（任意） }` の配列。`cwd` はプロジェクトルートからの相対で、省略時はプロジェクトルート。`tests` が空のタスクは `[]`
   - `max_diff`: `{ "lines": 追加＋削除行の上限, "files": ファイル数の上限 }`
-  - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner", "decision": null }` の配列。要件から決められないことは推測で埋めず、ここに挙げる
+  - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner", "decision": null }` の配列。要件から決められないことは推測で埋めず、ここに挙げる。契約のレビュー（plan-reviewer）が挙げた候補を足すよう頼まれたら、`raised_by` を `"plan-reviewer"` にする
 
 パス（`allow`・`deny`・`delete`・`tests`・`cwd`）は書いたとおりの文字列で照合するため、正規形で書く。先頭の `./`、`//`、末尾の `/`、`.` や `..` の要素、`\`、絶対パスは不正として差し戻される。
 

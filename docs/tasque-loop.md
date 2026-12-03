@@ -25,6 +25,7 @@
 - **planner**（opus）: 機能要件をタスクに分割し、契約の下書きと受け入れテストを書く。ツールは Read / Glob / Grep / Write / Edit。Bash を持たず、コミットもしない
 - **implementer**（haiku）: 承認済みの契約にしたがって、1タスクだけ実装する。ツールは Read / Glob / Grep / Write / Edit。Bash を持たない
 - **reviewer**（opus）: 実装を観点別にレビューする。ツールは Read / Glob / Grep。2ラウンドまで
+- **plan-reviewer**（opus）: 承認の前に、契約の下書きと受け入れテストをレビューする。ツールは Read / Glob / Grep。ランの最初の下書きに1回だけ
 
 エージェントはプラグインのエージェントとして `tasque-loop:planner` のように名前空間つきで呼ばれる。プラグインのエージェントではフロントマターのフックが無視されるため、フックはすべてプラグインの `hooks/hooks.json` に置く。
 
@@ -36,7 +37,8 @@
 4. `verify --phase red` で、受け入れコマンドが実装前に落ちることを確かめる
 5. 人間が契約・テスト・Red 確認の出力をレビューする
    - `render-review.mjs` がそれらをレビュー用のページにまとめ、メインエージェントはそのファイルを人間に渡す（下の「レビュー用のページ」）
-   - 直してほしい点があれば自由文で返す。メインエージェントはそれを渡して同じ planner を再開し、3〜4 をやり直す
+   - ランの最初の下書きだけは、並行して plan-reviewer もレビューする（下の「契約のレビュー」）
+   - 直してほしい点があれば自由文で返す。メインエージェントは、それと plan-reviewer の結果をまとめて渡して同じ planner を再開し、3〜4 をやり直す
    - `uncertain` の判断は、人間の言葉をメインエージェントがそのまま `decision` に書く
 6. 承認（`approve.mjs`）で契約を凍結する
 7. メインエージェントが、契約の `tests` に挙げたパスを明示してテストをコミットする（`git add -A` は使わない）
@@ -75,7 +77,7 @@ JSON で書く。人間がそのまま読めるよう、整形して保存する
   - `tests`: このタスクの受け入れテストのファイル。テストを書かないタスクは空配列
   - `acceptance`: `{ "cmd": 実行コマンド, "why": 何を確かめるか, "cwd"?: 実行ディレクトリ }` の配列。`tests` があるのに空にはできない
   - `max_diff`: `{ "lines": 追加＋削除行の上限, "files": ファイル数の上限 }`
-  - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner" | "implementer", "decision": 人間の判断 }` の配列。要件から決められないことは推測で埋めず、ここに挙げる
+  - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner" | "plan-reviewer" | "implementer", "decision": 人間の判断 }` の配列。要件から決められないことは推測で埋めず、ここに挙げる
 
 ### 検証のルール
 
@@ -240,12 +242,24 @@ planner が契約と一緒に書く。人間は契約と一緒にテストもレ
 
 ### サブエージェントの異常終了
 
-implementer と reviewer は、決まった形の報告が返ったときだけ完了とみなす。途中終了したら、続きを頼むか起動し直すのを1回だけ試し、だめなら人間に見せて止める。レビューは、そのラウンドの reviewer がそろうまで記録しない（欠けた結果を「指摘なし」として残さないため）。
+implementer・reviewer・plan-reviewer は、決まった形の報告が返ったときだけ完了とみなす。途中終了したら、続きを頼むか起動し直すのを1回だけ試し、だめなら人間に見せて止める（plan-reviewer だけは、レビューなしで進めてよいかを人間に聞く）。レビューは、そのラウンドの reviewer がそろうまで記録しない（欠けた結果を「指摘なし」として残さないため）。
 
 ### 人間のレビュー結果の扱い
 
 - 契約とテストへの人間の指摘は、自由文のまま planner に渡す。コードベースの調査をやり直さないよう、同じ planner を `SendMessage` で再開し、再開できなければ新しく起動する
 - 各回のレビューは `.tasque/plan.draft.reviews.json` に記録し、承認時にランのディレクトリへ移す。人間の意思決定の記録として、後で台帳に使う
+
+### 契約のレビュー
+
+承認後はテストを変えられない（implementer は編集できない）ので、テストの誤りは実装が始まってから直す手段がない。機械的な検査は形しか見ないため、中身の妥当性（要件の網羅、テストが `goal` の振る舞いを確かめているか、分割と `allow` の妥当さ）を、人間と並行して plan-reviewer にも見させる。
+
+- ランの最初の下書きにだけ、レビュー用のページを人間に渡すのと同時に起動する。人間の返事を待つ間に走らせるので、人間を待たせる時間は増えない
+- 人間の返事が来たら plan-reviewer の結果を待って揃え、直す点があれば planner に1回でまとめて渡す。直した後の下書きは人間だけが見る（plan-reviewer に見せ直すと往復が増えるため）
+- 人間の言葉は直す指示として、plan-reviewer の指摘は参考として分けて渡す。ぶつかれば人間を優先する。nit は渡さない
+- plan-reviewer は `uncertain` の答えを決めない。候補として挙げ、planner が `raised_by: "plan-reviewer"` で契約に足し、人間が次のレビューで答える
+- 人間が承認と返しても、plan-reviewer に blocker・major の指摘か `uncertain` の候補があれば、それを見せて直すかを聞き直す
+- 人間はページで plan-reviewer の指摘を見られない（ページを作る時点では結果がないため）。結果はチャットで、必要なときだけ伝える
+- 結果は `record-plan-review.mjs` で `.tasque/plan.draft.plan-review.json` に記録し、承認時にランのディレクトリへ移す。下書きのハッシュには、plan-reviewer が読んだもの（Red 確認を通った下書き）を残す
 
 ## ワークツリー
 
@@ -292,6 +306,7 @@ tasque-loop はワークツリーを作らない。Claude Code がセッショ�
 | 材料 | 書くもの | 置き場所（`.tasque/runs/<run>/`） |
 | --- | --- | --- |
 | 人間のレビュー（verdict と原文、その時点の下書きのハッシュ） | `review-feedback.mjs` | `reviews.json`（承認時に下書き側から移す） |
+| plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュ） | `record-plan-review.mjs` | `plan-review.json`（承認時に下書き側から移す） |
 | エスカレーションと人間の回答 | `escalate.mjs`・`answer.mjs` | `escalations.json` |
 | post の試行（合否、落ちた check、スコープ外のパス） | `verify --phase post` | `tasks/<id>.post-history.json` |
 | reviewer の指摘（観点、重大度、扱い、却下の理由） | `record-review.mjs` | `tasks/<id>.review-<1か2>.json` |
@@ -326,7 +341,7 @@ run スキルは、承認してテストをコミットした後・各タスク�
 - 契約によるファイルの削除（`delete`）と、誤って作ったファイルを消す削除ツール（同梱の MCP サーバー）
 - verify の全フェーズ、承認（`approve.mjs`）、エスカレーション（`escalate.mjs`）
 - ワークツリーとモノレポへの対応
-- スキル本体（`/tasque-loop:run`）、implementer と reviewer のエージェント
+- スキル本体（`/tasque-loop:run`）、implementer・reviewer・plan-reviewer のエージェント
 - 人間のレビュー結果とエスカレーションへの回答の記録、レビュー結果と post の試行履歴の記録、ローカル台帳への記録
 - ワークツリーの寿命管理（開始時の確認、中断時の扱い。削除はハーネス任せ）
 - 自動テスト（`node --test`）。`claude -p` での通し確認に加え、記録まわりの2つのランは tasque 自身で回した

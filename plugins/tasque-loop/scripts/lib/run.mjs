@@ -14,6 +14,7 @@ export const REVIEW_VERDICTS = ["changes_requested", "approved"];
  * - baseline.json: 承認時に .tasque/baseline.json から写した基点の記録
  * - escalations.json: 実行中に implementer が上げた不確実な点と、それへの人間の回答（項目の追記と、未回答の項目への回答の記録だけ）
  * - reviews.json: 承認時に下書きから移した、人間のレビュー結果の記録
+ * - plan-review.json: 承認時に下書きから移した、plan-reviewer のレビュー結果の記録
  */
 export function runPaths(projectDir, run) {
   if (!RUN_ID.test(run)) throw new Error(`run id が不正: ${run}`);
@@ -25,6 +26,7 @@ export function runPaths(projectDir, run) {
     baseline: join(dir, "baseline.json"),
     escalations: join(dir, "escalations.json"),
     reviews: join(dir, "reviews.json"),
+    planReview: join(dir, "plan-review.json"),
   };
 }
 
@@ -51,6 +53,7 @@ export function baselinePath(projectDir) {
  * - tests に挙げたファイルがない
  * 承認記録には基点コミット（base_commit）と、全タスクのテストファイルの sha256 を残す。
  * 下書きのレビュー結果があれば、承認に成功したあとでランの reviews.json に移す。
+ * 同じ run の plan-reviewer の記録があれば、ランの plan-review.json に移す（別の run の記録は残す）。
  * 戻り値は凍結した契約のパスとハッシュ。
  */
 export function approvePlan(projectDir, plan, { now = new Date() } = {}) {
@@ -94,8 +97,9 @@ export function approvePlan(projectDir, plan, { now = new Date() } = {}) {
     ) + "\n",
     { flag: "wx" },
   );
-  const reviews = draftPaths(projectDir).reviews;
-  if (existsSync(reviews)) renameSync(reviews, paths.reviews);
+  const draft = draftPaths(projectDir);
+  if (existsSync(draft.reviews)) renameSync(draft.reviews, paths.reviews);
+  if (readJson(draft.planReview)?.run === plan.run) renameSync(draft.planReview, paths.planReview);
   return { path: paths.approved, sha256 };
 }
 

@@ -14,7 +14,7 @@
 1. Claude Code のワークツリーに入った直後に `verify --phase baseline` を走らせ、基点を記録する
 2. planner が `.tasque/plan.draft.json`（契約の下書き）と受け入れテストを書く。SubagentStop フックが下書きを検査し、不正なら差し戻す（最大2回）。結果は `.tasque/plan.draft.check.json`
 3. `verify --phase red` で、実装前の受け入れコマンドが落ちることを確かめる。結果は `.tasque/plan.draft.red.json`
-4. `render-review.mjs` が契約・テスト・Red 確認の結果をレビュー用のページ（`.tasque/tmp/review.html`）にまとめ、人間がそれを見てレビューする。直してほしい点があれば planner に戻して 2 からやり直す
+4. `render-review.mjs` が契約・テスト・Red 確認の結果をレビュー用のページ（`.tasque/tmp/review.html`）にまとめ、人間がそれを見てレビューする。ランの最初の下書きだけは、並行して plan-reviewer も契約とテストをレビューする。両方の結果が揃ってから、直してほしい点があれば planner に一度にまとめて戻し、2 からやり直す（直した後の下書きは人間だけが見る）
 5. 人間が承認したら、メインエージェントが人間の言葉をそのまま `uncertain` の `decision` に書き、`approve.mjs` で承認する。続けて、契約の `tests` に挙げたパスだけを明示してテストをコミットする
 6. タスクごとに、`verify --phase pre` → implementer が実装 → `verify --phase post` → 観点別の reviewer によるレビュー（最大2ラウンド）→ 1タスク1コミット
 7. 全タスクが終わったら `verify --phase pr` を通し、PR を作る。セッションはワークツリーに残ったまま終わる
@@ -25,6 +25,7 @@
 ランの実行中に、次のスクリプトが `.tasque/runs/<run>/` に記録を残します。`ledger.mjs` がそれらをローカル台帳（`TASQUE_LEDGER_DIR`、なければ `~/.tasque/ledger`。remote のない独立した git リポジトリ）にコミットします。台帳では1ランが1ディレクトリになり、`raw/`（`.tasque/runs/<run>/` の写し）と `record.json`（集計）が入ります。run スキルは区切りのたびに `ledger.mjs --run <run>` を呼び、呼ぶたびに `raw/` と `record.json` を今の内容にします。変化がなければコミットしません。
 
 - `review-feedback.mjs --verdict changes_requested|approved --text-file <パス>`: 契約の下書きへの人間のレビュー（原文）
+- `record-plan-review.mjs --result-file <パス>`: 契約の下書きへの plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュつき。ランに1回だけ）
 - `escalate.mjs` / `answer.mjs --answer-file <パス>`: implementer のエスカレーションと人間の回答
 - `record-review.mjs --run <run> --task <id> --round <1|2> --findings-file <パス>`: reviewer の指摘とその扱い
 - `amend-review.mjs --run <run> --task <id> --amendments-file <パス>`: 記録済みのレビューへの、後からの却下と指摘の追加（`tasks/<id>.review-amendments.json`。元の記録は書き換えない）

@@ -8,7 +8,7 @@ import { canonicalPathError, isSamePath, toNfcLowerPath } from "./paths.mjs";
  */
 export const STAGES = ["draft", "ready"];
 
-const RAISED_BY = ["planner", "implementer"];
+const RAISED_BY = ["planner", "plan-reviewer", "implementer"];
 
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
