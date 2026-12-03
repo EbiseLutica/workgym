@@ -164,6 +164,18 @@ function populate(s) {
   ]);
   review(s, "T1", 2, [f("major", "fix"), f("minor", "rejected")]);
 
+  const pf = (severity) => ({ perspective: "テスト", severity, location: "T1", problem: "p", fix: "x" });
+  writeFileSync(
+    paths.planReview,
+    JSON.stringify({
+      run: plan.run,
+      recorded_at: "2026-11-26T00:10:00.000Z",
+      draft_digest: "d",
+      findings: [pf("major"), pf("minor"), pf("minor")],
+      uncertain: [{ task: "T2", q: "q" }],
+    }),
+  );
+
   writeFileSync(
     join(tasks, "pr.json"),
     JSON.stringify({ run: plan.run, phase: "pr", ok: true, checks: [], diff: { base: "abc", changed: [], lines: 42, files: 3, deleted: ["old.js"] } }),
@@ -215,6 +227,7 @@ test("正常系: --run はランの集計を <プロジェクト>/<run>/record.j
   assert.deepEqual(record, {
     project: s.project,
     run: s.plan.run,
+    plan_review: { by_severity: { blocker: 0, major: 1, minor: 2, nit: 0 }, uncertain: 1 },
     tasks: [
       {
         id: "T1",
@@ -376,6 +389,7 @@ test("正常系: TASQUE_LEDGER_DIR がなければ ~/.tasque/ledger に書く。
   assert.equal(existsSync(s.ledgerDir), false);
   const record = JSON.parse(readFileSync(s.recordPath(ledgerDir), "utf8"));
   assert.equal(record.pr, null);
+  assert.equal(record.plan_review, null);
   assert.deepEqual(record.human, {
     reviews: [],
     decisions: [{ task: "T1", q: s.plan.tasks[0].uncertain[0].q, decision: "既定値で動く" }],

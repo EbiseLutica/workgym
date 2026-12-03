@@ -27,7 +27,8 @@ export function projectName(projectDir) {
 /**
  * ランの記録を1件にまとめる。承認済みのランでなければ例外。
  * post の試行とレビューは tasks/ の記録から、PR のサイズは tasks/pr.json から、人間の判断は承認済みの契約と reviews.json・escalations.json から取る。
- * 記録がないものは、回数は 0、一覧は空、PR は null にする。時刻は持たない（台帳のコミット時刻で分かる）。
+ * 契約のレビュー（plan_review）は plan-review.json から、重大度ごとの指摘の数と uncertain の候補の数を取る。
+ * 記録がないものは、回数は 0、一覧は空、PR と plan_review は null にする。時刻は持たない（台帳のコミット時刻で分かる）。
  */
 export function buildRecord(projectDir, run) {
   const { plan } = loadApproval(projectDir, run);
@@ -54,10 +55,14 @@ export function buildRecord(projectDir, run) {
   const pr = readOptional(join(paths.dir, "tasks", "pr.json"));
   const reviews = readOptional(paths.reviews) ?? [];
   const escalations = readOptional(paths.escalations) ?? [];
+  const planReview = readOptional(paths.planReview);
 
   return {
     project: projectName(projectDir),
     run,
+    plan_review: planReview
+      ? { by_severity: countBy(planReview.findings, "severity", SEVERITIES), uncertain: planReview.uncertain.length }
+      : null,
     tasks,
     pr: pr?.diff ? { lines: pr.diff.lines, files: pr.diff.files, deleted: pr.diff.deleted?.length ?? 0 } : null,
     human: {
