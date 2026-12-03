@@ -28,14 +28,22 @@ export function matchesAny(path, globs) {
 }
 
 /**
- * パスが allow に一致し、deny に一致しないかを返す。
+ * パスが allow に一致し、deny に一致しないか（タスクの想定範囲に入るか）を返す。契約の検査で、テストが想定範囲に入っていないかを見るのに使う。
  * 大文字小文字の違いや Unicode の正規化の違い（macOS の NFD など）で deny をすり抜けられないよう、
  * deny はパスと glob の両方を toNfcLowerPath で揃えて照合する。
- * allow は揃えずに照合する（書き方が違えば許可されないので、拒否側に倒れる）。
+ * allow は揃えずに照合する。テストの書き換えは、ガードと verify が別に（大文字小文字などを揃えて）止めるため。
  */
 export function isAllowed(path, task) {
+  return matchesAny(path, task.allow) && !isDenied(path, task);
+}
+
+/**
+ * パスがタスクの deny に一致するかを返す。照合は isAllowed と同じく toNfcLowerPath で揃えて行う。
+ * allow は想定範囲の目安で、外れても止めないが、deny は implementer に書かせない。
+ */
+export function isDenied(path, task) {
   const deny = (task.deny ?? []).map(toNfcLowerPath);
-  return matchesAny(path, task.allow) && !matchesAny(toNfcLowerPath(path), deny);
+  return matchesAny(toNfcLowerPath(path), deny);
 }
 
 /**
@@ -82,10 +90,11 @@ export const HIDING_FILES = [".gitignore"];
 
 /**
  * パス（allow は glob）がガードで常に書き込みを拒否される対象（保護パス、tasque の制御ファイルと設定、.gitignore）なら、
- * その種類を返す。対象でなければ null。契約の allow と delete に書かせないために使う。
+ * その種類を返す。対象でなければ null。契約の allow と delete に書かせないためと、
+ * ガードを通らない経路（受け入れコマンドなど）で入った変更を verify で落とすために使う。
  * glob は書かれた要素の名前で照合するので、ワイルドカードで保護対象に当たりうる書き方までは拾わない（そちらはガードが拒否する）。
  */
-function guardedKind(p) {
+export function guardedKind(p) {
   const lower = toNfcLowerPath(p);
   if (isProtectedPath(lower)) return ".git・.claude の中や CLAUDE.md";
   if (matchesAny(lower, CONTROL_PATHS)) return "tasque の制御ファイルと設定";
@@ -233,7 +242,7 @@ function checkDeletesAcrossTasks(tasks, err) {
 /**
  * ラン全体での受け入れテストの検査。
  * - 同じテストファイルを2つのタスク（または同じタスク内で2回）に挙げない
- * - どのタスクの allow（deny を除く）も、どのタスクのテストにも一致しない（implementer が他のタスクのテストを書き換えられない）
+ * - どのタスクの allow（deny を除く）も、どのタスクのテストにも一致しない（テストは実装の想定範囲に含めない）
  */
 function checkTestsAcrossTasks(tasks, err) {
   const valid = tasks.filter(
@@ -252,7 +261,7 @@ function checkTestsAcrossTasks(tasks, err) {
     for (const { path, task } of listed) {
       if (isAllowed(path, { allow: writer.allow, deny })) {
         const whose = task === writer ? "" : `（${label(task)} のテスト）`;
-        err(`${label(writer)}.allow`, `${path}${whose} が allow に含まれている（implementer がテストを書き換えられる）`);
+        err(`${label(writer)}.allow`, `${path}${whose} が allow に含まれている（テストは実装の想定範囲に含めない）`);
       }
     }
   }

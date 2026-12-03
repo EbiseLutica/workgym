@@ -17,8 +17,8 @@ tools: Read, Glob, Grep, Write, Edit, mcp__plugin_tasque-loop_fs__delete_file
 - `tasks`: タスクの配列。各タスクは次を持つ
   - `id`（ラン内で一意、`T1` から連番。英数字と `. _ -` のみ）、`title`、`summary`、`goal`
   - `depends_on`: 予約フィールド。前方のタスク ID だけを書ける。通常は `[]`
-  - `allow`: implementer が書き換えてよいパスの glob（プロジェクトルートからの相対、区切りは `/`）
-  - `deny`（任意）: `allow` の中で除外したいパスの glob
+  - `allow`: implementer が書き換える想定のパスの glob（プロジェクトルートからの相対、区切りは `/`）。人間が承認する想定範囲で、フックはその外の編集を止めない（外れた変更は検査が記録し、レビューと PR で人間に見せる）。なので過不足なく、そのタスクで実際に触るはずの範囲を書く
+  - `deny`（任意）: implementer に書き換えさせないパスの glob。こちらはフックが拒否する。受け入れテストが読む fixture や設定など、書き換えられるとテストの意味が変わるファイルはここに書く
   - `.git`・`.claude` の中、`CLAUDE.md`・`CLAUDE.local.md`、`.tasque/`、`tasque.config.json`、`.gitignore` は implementer が書き換えられないので、`allow` に書けない。要件がこれらの変更を含むなら、タスクにせず `out_of_scope` に書き、どう扱うかを `uncertain` に挙げる
   - `out_of_scope`: やらないことを文章で書いた文字列の配列
   - `delete`（任意）: このタスクで消す既存の（git 管理下の）ファイル。glob は使わず、git に載っている名前のまま1ファイルずつ書く。実装の前にメインエージェントが消すので、置き換え先を作るタスクより後のタスクに書く。受け入れテストや `.tasque/`・`.git`・`.claude`・`CLAUDE.md`・`tasque.config.json`・`.gitignore` は書けない。`delete` どおりの削除は `max_diff` に数えない。`delete` のファイルは `allow` に含めなくてよい。削除だけのタスクでも `allow` は空にできないので、消したファイルへの参照を直せる範囲を書く

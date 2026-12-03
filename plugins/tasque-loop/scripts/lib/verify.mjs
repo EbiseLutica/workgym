@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runCommand } from "./command.mjs";
 import { CONFIG_FILE, loadConfig, testCommand } from "./config.mjs";
-import { isAllowed, isDeclaredDelete, isTestPath, matchesAny, validatePlan } from "./contract.mjs";
+import { guardedKind, isDeclaredDelete, isDenied, isTestPath, matchesAny, validatePlan } from "./contract.mjs";
 import { currentBranch, git, headCommit, isIgnored, isOutsideProject, isTrackedAs, repoLayout } from "./git.mjs";
 import { isSamePath, portablePathError } from "./paths.mjs";
 import { draftDigest, draftPaths } from "./plan-check.mjs";
@@ -152,7 +152,10 @@ export async function verifyPre(projectDir, run, taskId) {
 }
 
 /**
- * 実装後の検査。基点からの変更が許可リストと diff 上限に収まり、どのタスクのテストも手つかずで、受け入れコマンドが通ることを確かめる。
+ * 実装後の検査。基点からの変更がプロジェクト内で、保護パス（.git・.claude・CLAUDE.md・tasque の設定・.gitignore）と deny に当たらず、
+ * diff 上限に収まり、どのタスクのテストも手つかずで、受け入れコマンドが通ることを確かめる。
+ * 保護パスはガードも止めるが、受け入れコマンドなどガードを通らない経路の変更もここで落とす。
+ * allow は想定範囲の目安なので、その外の変更では落とさず diff.outside_allow に記録する（レビューと PR で人間に見せる）。
  * 追跡済みのファイルの削除は、契約の delete に挙がったものだけを認める（allow に一致していても、宣言のない削除は scope で落とす）。
  * delete に挙がったファイルは消えたままでなければならず、diff 上限の行数とファイル数には数えない（件数は diff.deleted に残す）。
  * 受け入れコマンドが作業ツリーを書き換えうるため、変更の一覧はコマンドの前後で取り、判定は後の一覧で行う。
@@ -177,9 +180,15 @@ export async function verifyPost(projectDir, run, taskId) {
 
   const checks = [];
   const outside = changed.filter(
-    (f) => isOutsideProject(f) || (removed.includes(f) ? !isDeclaredDelete(f, task) : !isAllowed(f, task)),
+    (f) =>
+      isOutsideProject(f) ||
+      guardedKind(f) !== null ||
+      (removed.includes(f) ? !isDeclaredDelete(f, task) : isDenied(f, task)),
   );
-  checks.push(check("scope", outside.length === 0, (outside.length ? `許可リスト外: ${outside.join(", ")}` : "") + note));
+  checks.push(check("scope", outside.length === 0, (outside.length ? `範囲外: ${outside.join(", ")}` : "") + note));
+  const outsideAllow = changed.filter(
+    (f) => !outside.includes(f) && !removed.includes(f) && !isTestPath(f, plan) && !matchesAny(f, task.allow),
+  );
 
   // git rm の後に作り直したファイルは、未追跡のまま差分上は削除に見えるので、ディスク上の有無も見る
   const remaining = (task.delete ?? []).filter(
@@ -203,7 +212,14 @@ export async function verifyPost(projectDir, run, taskId) {
   checks.push(...commandChecks);
 
   const result = finish(run, taskId, "post", checks);
-  result.diff = { base, changed, ...size, deleted: declared, ...(moved ? { before_commands: before } : {}) };
+  result.diff = {
+    base,
+    changed,
+    ...size,
+    deleted: declared,
+    outside_allow: outsideAllow,
+    ...(moved ? { before_commands: before } : {}),
+  };
   appendPostHistory(projectDir, run, taskId, {
     at: new Date().toISOString(),
     ok: result.ok,
@@ -216,7 +232,8 @@ export async function verifyPost(projectDir, run, taskId) {
 /**
  * PR 前の検査。承認時の基点コミットからのラン全体の変更について、次を確かめる。
  * - 作業ツリーがクリーン（コマンドの実行前後とも）
- * - 変更がプロジェクト内で、どれかのタスクの範囲に収まる（追跡済みのファイルの削除は、どれかのタスクの delete に挙がっている）
+ * - 変更がプロジェクト内で保護パスに当たらず、追跡済みのファイルの削除はどれかのタスクの delete に挙がっている
+ *   （どのタスクの allow にも一致しない変更は落とさず、diff.outside_allow に記録する）
  * - テストファイルの中身が承認時のハッシュと一致する
  * - PR の上限を超えない（delete に挙がったファイルの削除は行数にもファイル数にも数えず、diff.deleted に残す）
  * - test_cmd があれば全体テストが通り、全タスクの受け入れコマンドが通る
@@ -250,13 +267,12 @@ export async function verifyPr(projectDir, run) {
   const removed = deletedSince(layout, base, { committedOnly: true });
   const declared = removed.filter((f) => plan.tasks.some((t) => isDeclaredDelete(f, t)));
   const orphan = changed.filter(
-    (f) =>
-      isOutsideProject(f) ||
-      (removed.includes(f)
-        ? !declared.includes(f)
-        : !plan.tasks.some((t) => isAllowed(f, t) || isTestPath(f, [t]))),
+    (f) => isOutsideProject(f) || guardedKind(f) !== null || (removed.includes(f) && !declared.includes(f)),
   );
-  checks.push(check("scope", orphan.length === 0, orphan.length ? `どのタスクにも属さない: ${orphan.join(", ")}` : ""));
+  checks.push(check("scope", orphan.length === 0, orphan.length ? `範囲外: ${orphan.join(", ")}` : ""));
+  const outsideAllow = changed.filter(
+    (f) => !orphan.includes(f) && !removed.includes(f) && !plan.tasks.some((t) => matchesAny(f, t.allow) || isTestPath(f, [t])),
+  );
   checks.push(portableNamesCheck(projectDir, changed));
 
   const tampered = testsTampered(projectDir, plan, approval);
@@ -277,7 +293,7 @@ export async function verifyPr(projectDir, run) {
     phase: "pr",
     ok: checks.every((c) => c.ok),
     checks,
-    diff: { base, changed, ...size, deleted: declared },
+    diff: { base, changed, ...size, deleted: declared, outside_allow: outsideAllow },
   };
   return save(projectDir, run, "pr", result);
 }

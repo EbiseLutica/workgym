@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { writeReviewPacket } from "../scripts/lib/review-packet.mjs";
 import { recordReview } from "../scripts/lib/review.mjs";
 import { appendEscalation, approvePlan, recordAnswer } from "../scripts/lib/run.mjs";
@@ -54,17 +54,56 @@ async function implemented() {
 
 const packet = (repo, round = 1) => readFileSync(writeReviewPacket(repo.dir, "r1", { task: "T1", round }), "utf8");
 
-test("要件・契約・差分・新規ファイルの中身を載せ、削除と diff_exclude のファイルは名前だけを載せる", async () => {
+test("要件と契約を載せ、差分とファイルの中身は写さずにパスと行数だけを載せる", async () => {
   const repo = await implemented();
   const text = packet(repo);
 
-  for (const part of ["要件の原文です", '"goal": "g"', "-const a = 1;", "+const a = 2;", "新しい中身", "src/old.js", "package-lock.json"]) {
+  for (const part of [
+    "要件の原文です",
+    '"goal": "g"',
+    "- `src/a.js` — 差分: `.tasque/tmp/review-T1-1/001.diff`（",
+    "- `src/new.md` — 3 行",
+    "src/old.js",
+    "package-lock.json",
+  ]) {
     assert.ok(text.includes(part), part);
   }
-  assert.ok(!text.includes("削除される中身"));
-  assert.ok(!text.includes("省かれる中身"));
-  // 中身のフェンスより長いフェンスで囲む
-  assert.ok(text.includes("````\n```js\n新しい中身\n```\n````"));
+  for (const part of ["-const a = 1;", "+const a = 2;", "新しい中身", "削除される中身", "省かれる中身", "allow 外"]) {
+    assert.ok(!text.includes(part), part);
+  }
+
+  const diff = readFileSync(`${repo.dir}/.tasque/tmp/review-T1-1/001.diff`, "utf8");
+  assert.ok(diff.includes("-const a = 1;") && diff.includes("+const a = 2;"));
+  const lines = diff.split("\n").length - 1;
+  assert.ok(text.includes(`001.diff\`（${lines} 行）`));
+  assert.deepEqual(readdirSync(`${repo.dir}/.tasque/tmp/review-T1-1`), ["001.diff"]);
+});
+
+test("差分ファイルは連番なので、変更したパス同士がぶつかっても書ける。名前のバッククォートで一覧が崩れない", async () => {
+  const repo = makeRepo({ files: { x: "1\n", "x.diff/y": "1\n", "a`b.txt": "1\n" } });
+  await verifyBaseline(repo.dir);
+  approvePlan(repo.dir, { ...plan(), tasks: [{ ...plan().tasks[0], allow: ["**"], delete: [] }] });
+  assert.equal((await verifyPre(repo.dir, "r1", "T1")).ok, true);
+  for (const f of ["x", "x.diff/y", "a`b.txt"]) repo.put(f, "2\n");
+  assert.equal((await verifyPost(repo.dir, "r1", "T1")).ok, true);
+
+  const text = packet(repo);
+  assert.deepEqual(readdirSync(`${repo.dir}/.tasque/tmp/review-T1-1`).sort(), ["001.diff", "002.diff", "003.diff"]);
+  assert.ok(text.includes("- `` a`b.txt `` — 差分: "));
+});
+
+test("allow の外の変更に印を付け、作り直すと前回の差分ファイルを残さない", async () => {
+  const repo = await implemented();
+  packet(repo);
+  repo.put("src/a.js", "const a = 1;\n");
+  repo.put("docs/x.md", "x\n");
+  assert.equal((await verifyPost(repo.dir, "r1", "T1")).ok, true);
+
+  const text = packet(repo);
+  assert.ok(text.includes("- `docs/x.md` **［allow 外］** — 1 行"));
+  assert.ok(text.includes("goal を満たすのに必要だったか"));
+  assert.ok(!text.includes("src/a.js"));
+  assert.ok(!existsSync(`${repo.dir}/.tasque/tmp/review-T1-1/001.diff`));
 });
 
 test("ラウンド2は1ラウンド目の修正対象の指摘だけを載せる。回答済みのエスカレーションも載せる", async () => {
@@ -85,7 +124,7 @@ test("直近の post が通っていない、ラウンド1の記録がないの�
   const repo = await implemented();
   assert.throws(() => packet(repo, 2), /ラウンド 1 の記録がない/);
 
-  writeFileSync(`${repo.dir}/outside.txt`, "x\n");
+  writeFileSync(`${repo.dir}/src/old.js`, "作り直した\n");
   assert.equal((await verifyPost(repo.dir, "r1", "T1")).ok, false);
   assert.throws(() => packet(repo), /post が通っていない/);
 });

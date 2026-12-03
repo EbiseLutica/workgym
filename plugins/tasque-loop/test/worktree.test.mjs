@@ -76,7 +76,7 @@ test("フック: CLAUDE_PROJECT_DIR が元のリポジトリでも、worktree �
       encoding: "utf8",
     });
   assert.equal(hook(join(inner, "src", "cli.ts")), "");
-  assert.match(hook(join(inner, "src", "index.ts")), /許可リスト外/);
+  assert.match(hook(join(inner, "test", "config.test.ts")), /T1 の受け入れテスト/);
   assert.match(hook(join(root, "src", "cli.ts")), /プロジェクトの外/);
 });
 

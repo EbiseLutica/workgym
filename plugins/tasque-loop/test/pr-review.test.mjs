@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildRecord } from "../scripts/lib/ledger.mjs";
@@ -94,6 +94,25 @@ test("指摘の文章は1行にし、バッククォートの外の @名前・#�
   s.record("T1", 1, [finding("Fixes #12 を\n@someone に `List<T> @x #1` で <div>")]);
   s.record("T2", 1, []);
   assert.ok(s.render().includes("Fixes #​12 を @​someone に `List<T> @x #1` で &lt;div>"));
+});
+
+test("直近の post が記録した allow 外の変更をタスクごとに載せる。post の結果がなければ何も載せない", async () => {
+  const s = await approved();
+  s.record("T1", 1, []);
+  s.record("T2", 1, []);
+  const tasks = join(runPaths(s.dir, s.plan.run).dir, "tasks");
+  writeFileSync(join(tasks, "T1.post.json"), JSON.stringify({ ok: true, diff: { outside_allow: ["docs/a.md", "x`y.txt"] } }));
+
+  const text = s.render();
+  const t1 = text.slice(text.indexOf("### T1"), text.indexOf("### T2"));
+  assert.ok(t1.includes("allow 外の変更:\n\n- `docs/a.md`\n- `` x`y.txt ``"));
+  assert.ok(!text.slice(text.indexOf("### T2")).includes("allow 外"));
+
+  writeFileSync(join(tasks, "pr.json"), JSON.stringify({ ok: true, diff: { outside_allow: ["docs/a.md", "late.txt"] } }));
+  const withPr = s.render();
+  const extra = withPr.slice(withPr.indexOf("### どのタスクの検査にも出ていない allow 外の変更"));
+  assert.ok(extra.includes("- `late.txt`"));
+  assert.ok(!extra.includes("docs/a.md"));
 });
 
 test("render-pr-body CLI は本文の後ろにレビュー欄を足し、記録が欠けていれば何も書かず exit 1", async () => {
