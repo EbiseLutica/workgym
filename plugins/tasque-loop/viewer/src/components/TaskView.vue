@@ -30,13 +30,13 @@ defineProps({ task: { type: Object, required: true } });
   <section class="lu-card lu-stack lu-stack--gap-3">
     <h3 class="tv-section-title">範囲</h3>
     <div>
-      <h4 class="tv-label">変えてよい（allow）</h4>
+      <h4 class="tv-label">変える想定（allow）</h4>
       <ul class="tv-paths">
         <li v-for="p in task.allow" :key="p"><code>{{ p }}</code></li>
       </ul>
     </div>
     <div v-if="task.deny?.length">
-      <h4 class="tv-label">除外（deny）</h4>
+      <h4 class="tv-label">変えさせない（deny）</h4>
       <ul class="tv-paths">
         <li v-for="p in task.deny" :key="p"><code>{{ p }}</code></li>
       </ul>

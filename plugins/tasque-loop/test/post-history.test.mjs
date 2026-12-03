@@ -20,6 +20,7 @@ const T1 = {
   goal: "src/impl.txt に ok と書く",
   depends_on: [],
   allow: ["src/**"],
+  deny: ["README.md", "other/**"],
   out_of_scope: [],
   tests: ["test/check.mjs"],
   acceptance: [{ cmd: "node test/check.mjs", why: "impl.txt の中身" }],
@@ -50,7 +51,7 @@ async function setup() {
 const failed = (result) => result.checks.filter((c) => !c.ok).map((c) => c.name);
 const isIso = (s) => typeof s === "string" && new Date(s).toISOString() === s;
 
-test("post を実行するたびに、日時・合否・落ちた check・許可外のパスを post-history.json に追記する", async () => {
+test("post を実行するたびに、日時・合否・落ちた check・範囲外のパスを post-history.json に追記する", async () => {
   const { dir, put, git, history } = await setup();
 
   put("README.md", "practice\nedited\n");
@@ -81,7 +82,7 @@ test("post を実行するたびに、日時・合否・落ちた check・許可
   assert.deepEqual(h[1].scope_outside, []);
 });
 
-test("許可外のパスが複数あればすべて残し、スコープ以外の失敗だけなら scope_outside は空", async () => {
+test("範囲外のパスが複数あればすべて残し、スコープ以外の失敗だけなら scope_outside は空", async () => {
   const { dir, put, git, history } = await setup();
 
   put("README.md", "practice\nedited\n");

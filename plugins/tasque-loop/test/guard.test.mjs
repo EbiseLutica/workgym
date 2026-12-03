@@ -70,9 +70,11 @@ test("スクラッチパッドは読み書き、プラグインのディレク�
   assert.ok(denied(run(write(join(pluginRoot, "skills", "x.md"), main))));
 });
 
-test("許可リスト内の書き込みは通す（絶対パス・相対パス）", () => {
+test("allow の内でも外でも、プロジェクト内の書き込みは通す（絶対パス・相対パス）", () => {
   assert.equal(run(write(join(projectDir, "src", "config", "load.ts"))), null);
   assert.equal(run(write("src/config/load.ts")), null);
+  assert.equal(run(write(join(projectDir, "src", "cli.ts"))), null);
+  assert.equal(run(write("docs/x.md")), null);
 });
 
 test("バックスラッシュは Windows では区切りとして通し、POSIX ではファイル名の一部になるので拒否する", () => {
@@ -83,9 +85,10 @@ test("バックスラッシュは Windows では区切りとして通し、POSIX
   }
 });
 
-test("許可リスト外・deny・プロジェクト外は拒否する", () => {
-  assert.ok(denied(run(write(join(projectDir, "src", "cli.ts")))));
-  assert.ok(denied(run(write(join(projectDir, "src", "config", "generated", "x.ts")))));
+test("deny・プロジェクト外は拒否する", () => {
+  const r = run(write(join(projectDir, "src", "config", "generated", "x.ts")));
+  assert.ok(denied(r));
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /deny/);
   assert.ok(denied(run(write(join(projectDir, "..", "elsewhere.ts")))));
   assert.ok(denied(run(write(join(projectDir, "src", "..", "..", "x.ts")))));
 });
@@ -105,8 +108,8 @@ test("大文字小文字を変えても受け入れテストと保護パスは�
   assert.ok(denied(run(write(join(projectDir, "Tasque.Config.json")), { loadTask: wide })));
 });
 
-test("大文字小文字が違うパスは allow に一致しないので拒否される", () => {
-  assert.ok(denied(run(write(join(projectDir, "SRC", "config", "load.ts")))));
+test("大文字小文字を変えても deny はすり抜けられない", () => {
+  assert.ok(denied(run(write(join(projectDir, "SRC", "Config", "Generated", "x.ts")))));
 });
 
 test("Edit・Write 以外の書き込み系や Bash は拒否し、読み取り系と報告は通す", () => {
@@ -149,7 +152,7 @@ test("フックスクリプトは .tasque/current と承認済み契約を使っ
       encoding: "utf8",
     });
   assert.equal(hook(write(join(dir, "src/cli.ts"))), "");
-  assert.match(hook(write(join(dir, "src/index.ts"))), /"deny"/);
+  assert.equal(hook(write(join(dir, "src/index.ts"))), "");
   assert.match(hook(write(join(dir, "..", "x.ts"), { agent_type: undefined })), /"deny"/);
   assert.match(hook(write(join(dir, "test/config.test.ts"))), /T1 の受け入れテスト/);
 });
@@ -248,8 +251,8 @@ test("先頭の ~ はホームディレクトリとして扱う", () => {
 });
 
 test("相対パスは入力の cwd から解決する", () => {
-  assert.equal(run(write("config/load.ts", { cwd: join(projectDir, "src") })), null);
-  assert.ok(denied(run(write("src/config/load.ts", { cwd: join(projectDir, "src") }))));
+  assert.ok(denied(run(write("config/generated/x.ts", { cwd: join(projectDir, "src") }))));
+  assert.equal(run(write("src/config/generated/x.ts", { cwd: join(projectDir, "src") })), null);
   assert.ok(denied(run(write("src/config/load.ts", { cwd: join(tmpdir(), "elsewhere"), agent_type: undefined }))));
 });
 
@@ -280,7 +283,8 @@ const allowed = (r) => r?.hookSpecificOutput?.permissionDecision === "allow";
 
 test("削除ツール: implementer は書き込みと同じ判定を通れば許可される", () => {
   assert.ok(allowed(run(del(join(projectDir, "src", "config", "load.ts")))));
-  assert.ok(denied(run(del(join(projectDir, "src", "cli.ts")))));
+  assert.ok(allowed(run(del(join(projectDir, "src", "cli.ts")))));
+  assert.ok(denied(run(del(join(projectDir, "src", "config", "generated", "x.ts")))));
   assert.ok(denied(run(del(join(projectDir, "test", "config.test.ts")), { loadTask: wide() })));
   assert.ok(denied(run(del(join(projectDir, ".tasque", "current")), { loadTask: wide() })));
   assert.ok(denied(run(del(join(projectDir, ".gitignore")), { loadTask: wide() })));

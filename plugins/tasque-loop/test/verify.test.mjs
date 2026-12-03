@@ -124,8 +124,8 @@ test("post: pre を通っていなければ例外", async () => {
   await assert.rejects(verifyPost(dir, RUN, "T1"), /pre/);
 });
 
-test("post: 許可リスト外の変更・テストの変更・diff 超過を検出する", async () => {
-  const { dir, put } = await setup();
+test("post: deny の変更・テストの変更・diff 超過を検出する", async () => {
+  const { dir, put } = await setup({ tasks: [task("T1", { deny: ["readme.md"] })] });
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
   put("README.md", "practice\nedited\n");
@@ -135,6 +135,39 @@ test("post: 許可リスト外の変更・テストの変更・diff 超過を検
   assert.ok(names.includes("scope"));
   assert.ok(names.includes("tests_unchanged"));
   assert.ok(names.includes("max_diff"));
+});
+
+test("post: allow の外の変更では落とさず、diff.outside_allow に記録する（テストと宣言どおりの削除は除く）", async () => {
+  const { dir, put } = await setup();
+  await verifyPre(dir, RUN, "T1");
+  put("src/impl.txt", "ok\n");
+  put("README.md", "practice\nedited\n");
+  const post = await verifyPost(dir, RUN, "T1");
+  assert.deepEqual(failed(post), []);
+  assert.deepEqual(post.diff.outside_allow, ["README.md"]);
+
+  put("README.md", "practice\n");
+  assert.deepEqual((await verifyPost(dir, RUN, "T1")).diff.outside_allow, []);
+});
+
+test("post・pr: 保護パス（CLAUDE.md・.claude・tasque.config.json・.gitignore）の変更は allow に関係なく scope で落とす", async () => {
+  const { dir, git, put } = await setup({ tasks: [task("T1", { max_diff: { lines: 50, files: 10 } })] });
+  await verifyPre(dir, RUN, "T1");
+  put("src/impl.txt", "ok\n");
+  const guarded = ["src/Claude.md", "src/.gitignore", ".claude/settings.json", "tasque.config.json"];
+  for (const f of guarded) put(f, "{}\n");
+  const post = await verifyPost(dir, RUN, "T1");
+  assert.deepEqual(failed(post), ["scope"]);
+  for (const f of guarded) {
+    assert.ok(post.checks[0].detail.includes(f), f);
+    assert.ok(!post.diff.outside_allow.includes(f), f);
+  }
+
+  git("add", "-A");
+  git("commit", "-q", "-m", "feat: T1 と保護パス");
+  const pr = await verifyPr(dir, RUN);
+  assert.deepEqual(failed(pr), ["scope"]);
+  assert.match(pr.checks.find((c) => c.name === "scope").detail, /tasque\.config\.json/);
 });
 
 test("post: 他のタスクのテストの変更も検出する", async () => {
@@ -157,10 +190,18 @@ test("post: 受け入れコマンドが書き換えたファイルも判定に�
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
   const post = await verifyPost(dir, RUN, "T1");
-  assert.deepEqual(failed(post), ["scope"]);
-  assert.match(post.checks[0].detail, /docs\.txt/);
+  assert.deepEqual(failed(post), []);
+  assert.deepEqual(post.diff.outside_allow, ["docs.txt"]);
   assert.match(post.checks[0].detail, /実行中に変更の一覧が変わった/);
   assert.deepEqual(post.diff.before_commands, ["src/impl.txt"]);
+
+  const denied = task("T1", { ...sneaky, deny: ["docs.txt"] });
+  const other = await setup({ tasks: [denied] });
+  await verifyPre(other.dir, RUN, "T1");
+  other.put("src/impl.txt", "ok\n");
+  const post2 = await verifyPost(other.dir, RUN, "T1");
+  assert.deepEqual(failed(post2), ["scope"]);
+  assert.match(post2.checks[0].detail, /docs\.txt/);
 });
 
 test("post: 全体テスト（test_cmd）は走らせない", async () => {
@@ -247,13 +288,15 @@ test("pr: 承認時の基点コミットを使う（main が進んでも差分�
   assert.ok(pr.diff.changed.includes("src/pad.txt"));
 });
 
-test("pr: どのタスクにも属さない変更を検出する", async () => {
+test("pr: どのタスクの allow にも一致しない変更は落とさず、diff.outside_allow に記録する", async () => {
   const { dir, git, put } = await setup();
   put("src/impl.txt", "ok\n");
   put("docs/note.md", "memo\n");
   git("add", "--", "src/impl.txt", "docs/note.md");
   git("commit", "-q", "-m", "feat: T1");
-  assert.deepEqual(failed(await verifyPr(dir, RUN)), ["scope"]);
+  const pr = await verifyPr(dir, RUN);
+  assert.deepEqual(failed(pr), []);
+  assert.deepEqual(pr.diff.outside_allow, ["docs/note.md"]);
 });
 
 test("pr: 全体テストと全タスクの受け入れコマンドを走らせ、落ちたら検出する", async () => {

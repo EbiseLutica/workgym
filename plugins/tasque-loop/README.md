@@ -1,6 +1,6 @@
 # tasque-loop
 
-機能要件をタスク契約に分割し、契約ごとに受け入れテストを先に書かせてから実装させるための Claude Code プラグインです。契約・許可リストのフック・検査スクリプト（verify）で、implementer が契約の外を書き換えたりテストを書き換えたりしていないことを機械的に確かめます。
+機能要件をタスク契約に分割し、契約ごとに受け入れテストを先に書かせてから実装させるための Claude Code プラグインです。契約・フック・検査スクリプト（verify）で、implementer がテストや保護されたファイルを書き換えていないことを機械的に確かめます。契約の `allow` は人間が承認する想定範囲で、その外の変更は止めずに記録し、レビューと PR 本文で人間に見せます。
 
 ```
 /plugin marketplace add ebiselutica/workgym#tasque-stable
@@ -29,7 +29,7 @@
 - `record-review.mjs --run <run> --task <id> --round <1|2> --findings-file <パス>`: reviewer の指摘とその扱い
 - `amend-review.mjs --run <run> --task <id> --amendments-file <パス>`: 記録済みのレビューへの、後からの却下と指摘の追加（`tasks/<id>.review-amendments.json`。元の記録は書き換えない）
 - `render-pr-body.mjs --run <run> --body-file <パス>`: 記録ではなく、PR 本文の後ろにレビュー欄（修正・却下・繰越）を記録から作って足す。全タスクの記録がそろっていなければ失敗する
-- `review-packet.mjs --run <run> --task <id> --round <1|2>`: 記録ではなく、reviewer に読ませる資料（契約・要件・post の結果・差分）を `.tasque/tmp/` に書く
+- `review-packet.mjs --run <run> --task <id> --round <1|2>`: 記録ではなく、reviewer に読ませる資料（契約・要件・post の結果・変更したファイルの一覧）を `.tasque/tmp/` に書く。既存のファイルの差分はファイルごとの `.diff` に分けて書き、資料にはパスだけを載せる
 - `verify --phase post`: post の試行履歴（`tasks/<id>.post-history.json`）
 - `ledger.mjs --run <run>`: 台帳へのランの記録（`raw/` と `record.json`）。呼ぶたびに今の内容に置き換えて、変化があればそのランのパスだけをコミットする。承認済みでない、台帳が使えない、コミットに失敗したときは exit 1。コミットに失敗したら、もう一度呼べばその時点の内容でコミットされる
 
@@ -42,8 +42,8 @@
 | `baseline` | worktree 作成直後、planner より前 | HEAD・ブランチ・日時と、`test_cmd` の結果を `.tasque/baseline.json` に記録する。全体テストが落ちれば exit 1（ランを始めない） |
 | `red` | 承認前 | 下書きの受け入れコマンドを実行する。通常の失敗（✖ Red）だけが期待どおりで、実装前から通った・コマンドが壊れている・タイムアウトは warning として表示する |
 | `pre` | 各タスクの実装前 | 作業ツリーがクリーン、テストがコミット済み、ベースブランチの上にいない、契約の `delete` のファイルが追跡済みであること。通ればタスクの基点を記録し、`delete` のファイルを `git rm` で消す（同じタスクにはもう使えない） |
-| `post` | 各タスクの実装後 | 変更が `allow` に収まり（追跡済みのファイルの削除は `delete` に挙がったものだけ）、`delete` のファイルが消えたままで、どのタスクのテストも変わっておらず、`max_diff` を超えず、ファイル名がどの OS でも扱え（Windows で使えない文字・末尾のドットや空白・予約名がない）、受け入れコマンドが通ること。`delete` どおりの削除は `max_diff` に数えず、`diff.deleted` に記録する。変更の一覧は受け入れコマンドの実行後のもので判定する |
-| `pr` | 全タスクの後 | 承認時の基点コミットからの変更がどれかのタスクに属し（削除はどれかのタスクの `delete` に挙がっている）、テストが承認時のまま（sha256）で、ファイル名がどの OS でも扱え、PR の上限を超えず、`test_cmd` と全タスクの受け入れコマンドが通ること。`delete` どおりの削除は上限に数えず、`diff.deleted` に記録する |
+| `post` | 各タスクの実装後 | 変更がプロジェクト内で、保護パス（`.git`・`.claude`・`CLAUDE.md`・`tasque.config.json`・`.gitignore`）と `deny` に当たらず（追跡済みのファイルの削除は `delete` に挙がったものだけ）、`delete` のファイルが消えたままで、どのタスクのテストも変わっておらず、`max_diff` を超えず、ファイル名がどの OS でも扱え（Windows で使えない文字・末尾のドットや空白・予約名がない）、受け入れコマンドが通ること。`delete` どおりの削除は `max_diff` に数えず、`diff.deleted` に記録する。`allow` の外の変更では落とさず、`diff.outside_allow` に記録する（レビュー資料と PR 本文に載る）。変更の一覧は受け入れコマンドの実行後のもので判定する |
+| `pr` | 全タスクの後 | 承認時の基点コミットからの変更がプロジェクト内で保護パスに当たらず（削除はどれかのタスクの `delete` に挙がっている）、どのタスクの `allow` にも一致しない変更は `diff.outside_allow` に記録し、テストが承認時のまま（sha256）で、ファイル名がどの OS でも扱え、PR の上限を超えず、`test_cmd` と全タスクの受け入れコマンドが通ること。`delete` どおりの削除は上限に数えず、`diff.deleted` に記録する |
 
 承認（`approve.mjs`）は次を満たさないと拒否します。
 
@@ -69,7 +69,7 @@
 ## ファイルの削除
 
 - 既存の（追跡済みの）ファイルを消すときは、planner が契約のタスクに `delete`（1ファイルずつのパスの配列）を書き、人間が承認時に確かめます。そのタスクの `pre` が通った直後に `git rm` で消され、そのタスクのコミットに入ります。`delete` どおりの削除は `max_diff` と PR の上限に数えず、件数を記録します
-- planner と implementer が誤って作ったファイルは、プラグインに同梱した MCP サーバー（`.mcp.json` の `fs`）の `delete_file` ツールで消せます。消せるのは git 未追跡の通常のファイルだけで、パスは絶対パスで指定します。消してよいパスかどうかは Write と同じ判定（許可リスト・保護パス・他タスクのテスト）でガードが決め、通れば権限の確認なしで許可します。planner と implementer 以外はこのツールを使えません
+- planner と implementer が誤って作ったファイルは、プラグインに同梱した MCP サーバー（`.mcp.json` の `fs`）の `delete_file` ツールで消せます。消せるのは git 未追跡の通常のファイルだけで、パスは絶対パスで指定します。消してよいパスかどうかは Write と同じ判定（`deny`・保護パス・他タスクのテスト）でガードが決め、通れば権限の確認なしで許可します。planner と implementer 以外はこのツールを使えません
 
 `tasque.config.json` は必ずコミットしてください。git に無視されていると新しい worktree に入らず既定値で動いてしまうため、`baseline`・`red`・`pre` で warning を出します。
 

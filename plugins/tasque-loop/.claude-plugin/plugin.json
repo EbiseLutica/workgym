@@ -1,6 +1,6 @@
 {
   "name": "tasque-loop",
-  "description": "タスク契約・許可リストフック・verify・レビュー上限つきの実装ループ",
+  "description": "タスク契約・ガードフック・verify・レビュー上限つきの実装ループ",
   "author": { "name": "Ebise Lutica" },
   "license": "MIT"
 }

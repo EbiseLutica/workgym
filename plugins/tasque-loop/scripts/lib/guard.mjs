@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONTROL_PATHS, HIDING_FILES, isAllowed, isProtectedPath, matchesAny, testOwner } from "./contract.mjs";
+import { CONTROL_PATHS, HIDING_FILES, isDenied, isProtectedPath, matchesAny, testOwner } from "./contract.mjs";
 import { DELETE_TOOL } from "./discard.mjs";
 import { isIgnored, resolveProjectDir } from "./git.mjs";
 import {
@@ -27,7 +27,7 @@ const MODIFY_TOOLS = [...WRITE_TOOLS, DELETE_TOOL];
 const REPORT_TOOLS = ["SubagentHandback"];
 
 /**
- * 契約の allow に関係なく implementer に書かせないパスは、制御ファイル（CONTROL_PATHS）と、
+ * 契約に関係なく implementer に書かせないパスは、制御ファイル（CONTROL_PATHS）と、
  * どの階層の .gitignore も（HIDING_FILES）。大文字小文字を区別しないファイルシステムを考え、小文字に揃えて照合する。
  * planner も制御ファイルには書けないが、契約の下書きだけは .tasque の中でも書ける。
  */
@@ -38,7 +38,8 @@ const PLANNER_ALLOW = [".tasque/plan.draft.json"];
  * 1. 削除ツールは planner と implementer 以外には使わせない
  * 2. tasque-loop の実行中（.tasque/current がある）か tasque-loop のエージェントなら、プロジェクト外へのファイル操作を拒否する
  * 3. planner の書き込みと削除は、保護パス（.tasque の制御ファイル・.git・.claude・CLAUDE.md）を拒否する
- * 4. implementer なら、さらに実行中タスクの許可リストで書き込みと削除を制限し、ラン内のどのタスクのテストも、git が無視するパスも拒否する
+ * 4. implementer なら、さらに実行中タスクの deny に一致するパス、ラン内のどのタスクのテスト、git が無視するパスへの書き込みと削除を拒否する。
+ *    allow は想定範囲の目安なので、ここでは止めない。allow の外の変更は post が記録し、レビューと PR で人間に見せる
  * 削除ツールは、判定を通れば許可（allow）を返す。ヘッドレスでは許可がないと権限の確認で拒否されるため。
  * 消せるのが未追跡のファイルだけであることは、MCP サーバーの側で確かめる。
  * 契約が読めない、git に問い合わせられないなどの異常はすべて拒否に倒す。
@@ -106,12 +107,8 @@ export function decide(
   if (owner) {
     return deny(`${rel} は ${owner.id} の受け入れテスト。テストが誤っていると思うなら、編集せずに止まって理由を報告する`);
   }
-  if (!isAllowed(rel, task)) {
-    return deny(
-      `${rel} は ${task.id} の許可リスト外。許可: ${task.allow.join(", ")}` +
-        (task.deny?.length ? ` / 除外: ${task.deny.join(", ")}` : "") +
-        "。必要なら編集せずに止まって理由を報告する",
-    );
+  if (isDenied(rel, task)) {
+    return deny(`${rel} は ${task.id} の deny（${task.deny.join(", ")}）に一致する。必要なら編集せずに止まって理由を報告する`);
   }
 
   let ignored;
