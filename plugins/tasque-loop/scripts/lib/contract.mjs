@@ -119,7 +119,6 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
     err("run", "英数字と . _ - だけで構成する（ディレクトリ名に使うため）");
   }
   checkSummary(plan.summary, SUMMARY_LIMITS.plan, "summary", err);
-  if (plan.oversize !== undefined && !isNonEmptyString(plan.oversize)) err("oversize", "空でない文字列が必要");
   if (!Array.isArray(plan.tasks) || plan.tasks.length === 0) {
     err("tasks", "1件以上の配列が必要");
     return errors;
