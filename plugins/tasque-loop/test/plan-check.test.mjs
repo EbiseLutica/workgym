@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allowOversize, decidePlannerStop, draftDigest, draftPaths, PLANNER } from "../scripts/lib/plan-check.mjs";
+import { decidePlannerStop, draftDigest, draftPaths, PLANNER } from "../scripts/lib/plan-check.mjs";
 
 const example = () => readFileSync(new URL("../examples/plan.example.json", import.meta.url), "utf8");
 
@@ -126,7 +126,7 @@ test("max_diff の合計とテストの行数が pr.max_lines を超えたら差
   const r = over.stop();
   assert.equal(r?.decision, "block");
   assert.match(r.reason, /501 行（max_diff の合計 210 行＋受け入れテスト 291 行）/);
-  assert.match(r.reason, /plan\.draft\.abort\.json/);
+  assert.match(r.reason, /oversize/);
 
   const just = setup(example());
   writeFileSync(join(just.dir, "test/config.test.ts"), lines(200));
@@ -146,45 +146,17 @@ test("規模の上限は tasque.config.json の pr.max_lines に従い、diff_ex
   assert.equal(excluded.stop(), null);
 });
 
-test("同じ run で人間が上限超えを許していれば、規模は確かめない。別の run の記録は効かない", () => {
-  const { dir, stop, status } = setup(example());
+test("規模が上限を超えても、oversize に理由があれば通す。空の oversize は不正", () => {
+  const plan = JSON.parse(example());
+  plan.oversize = "要件の移行対象が 40 ファイルあり、分けると途中の状態でビルドが通らない";
+  const { dir, stop, status, rewrite } = setup(JSON.stringify(plan));
   writeFileSync(join(dir, "test/cli.test.ts"), lines(400));
-  const run = JSON.parse(example()).run;
-
-  allowOversize(dir, { run: "other-run", text: "このまま進めて" });
-  assert.equal(stop()?.decision, "block");
-
-  allowOversize(dir, { run, text: "このまま進めて" });
   assert.equal(stop(), null);
   assert.equal(status().ok, true);
-});
 
-test("中断の申し出があれば、下書きを検査せずに止めるのを許し、申し出を検査結果に移して消す", () => {
-  const { dir, stop, status } = setup(undefined);
-  const abort = { reason: "移行対象が多く、縮めると要件を満たせない", split: "T1: 読み込み、T2: 書き出し" };
-  mkdirSync(join(dir, ".tasque"), { recursive: true });
-  writeFileSync(draftPaths(dir).abort, JSON.stringify(abort));
-
-  assert.equal(stop(), null);
-  assert.deepEqual([status().ok, status().gave_up, status().aborted], [false, false, abort]);
-  assert.equal(existsSync(draftPaths(dir).abort), false);
-
-  // 申し出は1回で消えるので、次の終了では下書きを検査する
-  assert.equal(stop()?.decision, "block");
-  assert.equal(status().aborted, null);
-});
-
-test("中断の申し出の形が不正なら、消さずに差し戻す", () => {
-  for (const body of ["{ broken", JSON.stringify({ reason: "多い" }), JSON.stringify({ reason: "多い", split: " " }), JSON.stringify({ reason: "a", split: "b", x: 1 })]) {
-    const { dir, stop, status } = setup(example());
-    mkdirSync(join(dir, ".tasque"), { recursive: true });
-    writeFileSync(draftPaths(dir).abort, body);
-    const r = stop();
-    assert.equal(r?.decision, "block", body);
-    assert.match(r.reason, /plan\.draft\.abort\.json/);
-    assert.equal(status().aborted, null);
-    assert.equal(existsSync(draftPaths(dir).abort), true);
-  }
+  plan.oversize = " ";
+  rewrite(JSON.stringify(plan));
+  assert.match(stop()?.reason ?? "", /oversize: 空でない文字列が必要/);
 });
 
 test("delete に git の管理下にないファイルがあれば差し戻す", () => {
