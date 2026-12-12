@@ -63,7 +63,6 @@ JSON で書く。人間がそのまま読めるよう、整形して保存する
 - `version`: 1
 - `run`: ランの ID。英数字と `. _ -` のみ（例: `2026-11-25-a1b2`）
 - `summary`: ラン全体の要約。200文字以内
-- `oversize`（任意）: 契約の規模が PR の上限を超えるときに、縮められない理由を書く（下の「検証のルール」）
 - `request`: 受け取った機能要件の原文
 - `base`: ベースブランチ名
 - `tasks`: タスクの配列。各タスクは次を持つ
@@ -86,7 +85,8 @@ JSON で書く。人間がそのまま読めるよう、整形して保存する
 - `tests` は自分のタスクの `allow` にも、他のタスクの `allow` にも一致してはいけない。同じテストを複数のタスクが持つこともできない
 - パスの照合は、大文字小文字を区別しないファイルシステムと Unicode の正規化の違いを考え、拒否する側に倒す
 - ガードが常に書き込みを拒否する対象（`.git`・`.claude` の中、`CLAUDE.md`・`CLAUDE.local.md`、`.tasque/**`・`tasque.config.json`・`.gitignore`）は `allow` に書けない。承認まで通ると implementer が必ず止まるため
-- 契約の規模（各タスクの `max_diff.lines` の合計＋受け入れテストのファイルの行数）は、`pr.max_lines` 以下にする。PR 前のサイズゲート（`pr_size`）はテストも数えるので、超える契約は全部実装し終えてから落ちる。planner の作業時間も規模に比例して延びるため、終了時の検査で差し戻して、作りすぎをその場で縮めさせる。要件そのものが大きく縮められないときは、planner が `oversize` に理由を書けば通し、承認するかを人間に任せる。`diff_exclude` に一致するテストは、`pr_size` と同じく数えない
+- 契約の規模（各タスクの `max_diff.lines` の合計＋受け入れテストのファイルの行数）は、`pr.max_lines` 以下にする。PR 前のサイズゲート（`pr_size`）はテストも数えるので、超える契約は全部実装し終えてから落ちる。planner の作業時間も規模に比例して延びるため、終了時の検査で差し戻して、作りすぎをその場で縮めさせる。`diff_exclude` に一致するテストは、`pr_size` と同じく数えない
+- 要件そのものが大きく縮められないときは、planner はテストを書き終える前に中断できる。`.tasque/plan.draft.abort.json` に `{ "reason", "split" }`（縮められない理由と要件の分け方の案）を書いて終了すると、検査はそれを検査結果の `aborted` に移して消し、終了を許す。書き終えてから差し戻すのでは、planner の時間を使ったあとになるため。分けるか、そのまま進めるかは人間が決める。進めると決めたら、`allow-oversize.mjs` でその言葉を run ごとに記録し、その run の下書きは規模を検査しない。planner は中断の申し出を書けるが、この記録は書けない（ガードが拒否する）
 
 ### ライフサイクル
 
@@ -157,7 +157,7 @@ implementer はテストを編集できないので、planner は承認の時点
 - 埋め込む JSON の `<` はすべて `<` にして、`</script>` でデータの外に抜けられないようにする。ページは文字列を Vue のテンプレートでテキストとして出し、テストコードは highlight.js のエスケープ済みの出力だけを HTML として差し込む
 - テストファイルは、正規形でプロジェクトの中にあるパスだけを読む。200 KiB を超える分は省き、省いたことを表示する
 - 検査結果や Red 確認のハッシュが今の契約とテストに一致しないとき（その後に書き換えられた）は、承認できない旨を表示する
-- メインエージェントは、ファイルを送るツール（デスクトップアプリや Remote Control の `SendUserFile`）があればそれでファイルを送り、なければパスを示す。チャットに残すのは `base`・`uncertain` の一覧・Red の警告の件数と、契約に `oversize` があればその理由だけ（ページには出さないため）
+- メインエージェントは、ファイルを送るツール（デスクトップアプリや Remote Control の `SendUserFile`）があればそれでファイルを送り、なければパスを示す。チャットに残すのは `base`・`uncertain` の一覧・Red の警告の件数だけ
 - ビューアを変えたら `viewer/` で `npm ci && npm run build` を実行し、`viewer/dist/review.html` もコミットする。CI はビルドし直した結果がコミットされたものと一致するかを確かめる
 
 ### テストの改ざん保護
@@ -321,6 +321,7 @@ tasque-loop はワークツリーを作らない。Claude Code がセッショ�
 | --- | --- | --- |
 | 人間のレビュー（verdict と原文、その時点の下書きのハッシュ） | `review-feedback.mjs` | `reviews.json`（承認時に下書き側から移す） |
 | plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュ） | `record-plan-review.mjs` | `plan-review.json`（承認時に下書き側から移す） |
+| 規模が上限を超えたまま進めてよいという人間の判断（原文） | `allow-oversize.mjs` | `oversize.json`（承認時に下書き側から移す） |
 | エスカレーションと人間の回答 | `escalate.mjs`・`answer.mjs` | `escalations.json` |
 | post の試行（合否、落ちた check、スコープ外のパス） | `verify --phase post` | `tasks/<id>.post-history.json` |
 | reviewer の指摘（観点、重大度、扱い、却下の理由） | `record-review.mjs` | `tasks/<id>.review-<1か2>.json` |

@@ -15,6 +15,7 @@ export const REVIEW_VERDICTS = ["changes_requested", "approved"];
  * - escalations.json: 実行中に implementer が上げた不確実な点と、それへの人間の回答（項目の追記と、未回答の項目への回答の記録だけ）
  * - reviews.json: 承認時に下書きから移した、人間のレビュー結果の記録
  * - plan-review.json: 承認時に下書きから移した、plan-reviewer のレビュー結果の記録
+ * - oversize.json: 承認時に下書きから移した、規模が上限を超えたまま進めてよいという人間の判断の記録
  */
 export function runPaths(projectDir, run) {
   if (!RUN_ID.test(run)) throw new Error(`run id が不正: ${run}`);
@@ -27,6 +28,7 @@ export function runPaths(projectDir, run) {
     escalations: join(dir, "escalations.json"),
     reviews: join(dir, "reviews.json"),
     planReview: join(dir, "plan-review.json"),
+    oversize: join(dir, "oversize.json"),
   };
 }
 
@@ -100,6 +102,7 @@ export function approvePlan(projectDir, plan, { now = new Date() } = {}) {
   const draft = draftPaths(projectDir);
   if (existsSync(draft.reviews)) renameSync(draft.reviews, paths.reviews);
   if (readJson(draft.planReview)?.run === plan.run) renameSync(draft.planReview, paths.planReview);
+  if (readJson(draft.oversize)?.run === plan.run) renameSync(draft.oversize, paths.oversize);
   return { path: paths.approved, sha256 };
 }
 

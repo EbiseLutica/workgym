@@ -263,6 +263,7 @@ test("planner は保護パスに書けず、下書きとテストは書ける", 
     ".tasque/runs/r1/approved.json",
     ".tasque/current",
     ".Tasque/plan.draft.check.json",
+    ".tasque/plan.draft.oversize.json",
     ".git/config",
     ".claude/settings.json",
     "src/CLAUDE.md",
@@ -272,7 +273,7 @@ test("planner は保護パスに書けず、下書きとテストは書ける", 
   ]) {
     assert.ok(denied(run(write(join(projectDir, p), planner))), p);
   }
-  for (const p of [".tasque/plan.draft.json", "test/config.test.ts", "src/new.ts", "docs/x.md"]) {
+  for (const p of [".tasque/plan.draft.json", ".tasque/plan.draft.abort.json", "test/config.test.ts", "src/new.ts", "docs/x.md"]) {
     assert.equal(run(write(join(projectDir, p), planner)), null, p);
   }
   assert.equal(run(call("Read", { file_path: join(projectDir, ".tasque", "current") }, planner)), null);

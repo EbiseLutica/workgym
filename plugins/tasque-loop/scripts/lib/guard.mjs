@@ -29,9 +29,9 @@ const REPORT_TOOLS = ["SubagentHandback"];
 /**
  * 契約に関係なく implementer に書かせないパスは、制御ファイル（CONTROL_PATHS）と、
  * どの階層の .gitignore も（HIDING_FILES）。大文字小文字を区別しないファイルシステムを考え、小文字に揃えて照合する。
- * planner も制御ファイルには書けないが、契約の下書きだけは .tasque の中でも書ける。
+ * planner も制御ファイルには書けないが、契約の下書きと中断の申し出だけは .tasque の中でも書ける。
  */
-const PLANNER_ALLOW = [".tasque/plan.draft.json"];
+const PLANNER_ALLOW = [".tasque/plan.draft.json", ".tasque/plan.draft.abort.json"];
 
 /**
  * PreToolUse の入力から判定を返す。null は「判定なし」（通常の権限フローに任せる）。
