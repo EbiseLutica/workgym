@@ -117,6 +117,48 @@ test("別の planner 呼び出しでは回数を数え直す", () => {
   assert.equal(status().attempts, 1);
 });
 
+// 例の契約の max_diff.lines の合計は 210 行。既定の pr.max_lines は 500 行
+const lines = (n) => "x\n".repeat(n);
+
+test("max_diff の合計とテストの行数が pr.max_lines を超えたら差し戻し、ちょうどなら通す", () => {
+  const over = setup(example());
+  writeFileSync(join(over.dir, "test/cli.test.ts"), lines(291));
+  const r = over.stop();
+  assert.equal(r?.decision, "block");
+  assert.match(r.reason, /501 行（max_diff の合計 210 行＋受け入れテスト 291 行）/);
+  assert.match(r.reason, /oversize/);
+
+  const just = setup(example());
+  writeFileSync(join(just.dir, "test/config.test.ts"), lines(200));
+  writeFileSync(join(just.dir, "test/cli.test.ts"), "x\n".repeat(89) + "x");
+  assert.equal(just.stop(), null);
+});
+
+test("規模の上限は tasque.config.json の pr.max_lines に従い、diff_exclude のテストは数えない", () => {
+  const raised = setup(example());
+  writeFileSync(join(raised.dir, "test/cli.test.ts"), lines(400));
+  writeFileSync(join(raised.dir, "tasque.config.json"), JSON.stringify({ pr: { max_lines: 700 } }));
+  assert.equal(raised.stop(), null);
+
+  const excluded = setup(example());
+  writeFileSync(join(excluded.dir, "test/cli.test.ts"), lines(400));
+  writeFileSync(join(excluded.dir, "tasque.config.json"), JSON.stringify({ diff_exclude: ["test/cli.test.ts"] }));
+  assert.equal(excluded.stop(), null);
+});
+
+test("規模が上限を超えても、oversize に理由があれば通す。空の oversize は不正", () => {
+  const plan = JSON.parse(example());
+  plan.oversize = "要件の移行対象が 40 ファイルあり、分けると途中の状態でビルドが通らない";
+  const { dir, stop, status, rewrite } = setup(JSON.stringify(plan));
+  writeFileSync(join(dir, "test/cli.test.ts"), lines(400));
+  assert.equal(stop(), null);
+  assert.equal(status().ok, true);
+
+  plan.oversize = " ";
+  rewrite(JSON.stringify(plan));
+  assert.match(stop()?.reason ?? "", /oversize: 空でない文字列が必要/);
+});
+
 test("delete に git の管理下にないファイルがあれば差し戻す", () => {
   const plan = JSON.parse(example());
   plan.tasks[0].delete = ["src/old.ts"];

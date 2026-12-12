@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { validatePlan } from "./contract.mjs";
+import { loadConfig } from "./config.mjs";
+import { matchesAny, validatePlan } from "./contract.mjs";
 import { isTrackedAs } from "./git.mjs";
 import { canonicalPathError } from "./paths.mjs";
 
@@ -69,7 +70,7 @@ function withoutDecisions(plan) {
 }
 
 /**
- * planner の SubagentStop で契約の下書きと、tests に挙げたテストファイルの有無を検査する。
+ * planner の SubagentStop で契約の下書きと、tests に挙げたテストファイルの有無、契約の規模（sizeErrors）を検査する。
  * 不正なら差し戻し（decision: block）を返し、planner に直させる。差し戻しは MAX_ATTEMPTS 回まで。
  * 上限に達したら止めるのを許し、検査結果に ok: false を残す。planner 以外は null。
  * 検査結果には下書きとテストのハッシュ（digest）も残し、承認時に検査後の書き換えを検出できるようにする。
@@ -131,7 +132,51 @@ function checkDraft(projectDir, file) {
       .filter((p) => !existsSync(join(projectDir, p)) || !trackedOrFalse(projectDir, p))
       .map((p) => `${task.id}: delete の ${p} が git の管理下にない。delete には既存の追跡済みファイルを、その名前のまま書く`),
   );
-  return [...missingTests, ...badDeletes];
+  if (missingTests.length > 0 || badDeletes.length > 0) return [...missingTests, ...badDeletes];
+  return sizeErrors(projectDir, plan);
+}
+
+/**
+ * 契約の規模。各タスクの max_diff.lines の合計（実装の見積もり）と、受け入れテストのファイルの行数。
+ * PR 前のサイズゲート（verify の pr_size）はテストも数えるので、同じく合わせた量で比べる。
+ * diff_exclude に一致するテストは、pr_size と同じく数えない。
+ */
+export function plannedSize(projectDir, plan, config) {
+  const maxDiffLines = plan.tasks.reduce((sum, t) => sum + t.max_diff.lines, 0);
+  const testLines = plan.tasks
+    .flatMap((t) => t.tests)
+    .filter((t) => !matchesAny(t, config.diff_exclude))
+    .reduce((sum, t) => sum + countLines(readFileSync(join(projectDir, t), "utf8")), 0);
+  return { lines: maxDiffLines + testLines, max_diff_lines: maxDiffLines, test_lines: testLines, limit: config.pr.max_lines };
+}
+
+/**
+ * 契約の規模が PR の上限（tasque.config.json の pr.max_lines）を超えていれば、差し戻しの理由を返す。
+ * 実装し終えてから pr_size で落ちるより前に、planner の段階で作りすぎを止めるため。
+ * 要件そのものが大きく縮められない場合は、契約の oversize に理由を書けば通し、承認するかを人間に任せる。
+ * 設定が読めないときは planner の責任ではないので検査しない（baseline の verify で先に止まる）。
+ */
+function sizeErrors(projectDir, plan) {
+  if (plan.oversize !== undefined) return [];
+  let config;
+  try {
+    config = loadConfig(projectDir);
+  } catch {
+    return [];
+  }
+  const size = plannedSize(projectDir, plan, config);
+  if (size.lines <= size.limit) return [];
+  return [
+    `契約の規模が ${size.lines} 行（max_diff の合計 ${size.max_diff_lines} 行＋受け入れテスト ${size.test_lines} 行）で、` +
+      `PR の上限 ${size.limit} 行（tasque.config.json の pr.max_lines）を超える。` +
+      "使い手のない型・メンバー、要件にない汎用化、要点以外のテストを削って縮める。" +
+      "要件そのものが大きく縮められないなら、その理由を契約の oversize に書く（承認するかは人間が決める）",
+  ];
+}
+
+function countLines(text) {
+  if (text === "") return 0;
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 }
 
 function trackedOrFalse(projectDir, p) {
