@@ -105,7 +105,7 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
 
 1. plan-reviewer が終わっていなければ、終わるのを待つ（終わったという通知を待つ。様子を見に行ったり、ポーリングしたりしない）
 2. 報告の形を確かめる（下の「サブエージェントの完了の確かめ方」）。やり直しても満たさなければ、エラーの内容を人間に見せ、契約のレビューなしで進めてよいかを聞く。進めてよいと言われたら、記録せずに下の「返事に応じて進める」へ。「未読: <パス>」があれば、そのファイルを読ませ直す
-3. 報告を JSON にして記録する。Write ツールで `<P>/.tasque/tmp/plan-review.json` に `{ "findings": [...], "uncertain": [...] }` を書き、`cd "<P>" && node $S/record-plan-review.mjs --result-file .tasque/tmp/plan-review.json` を実行する。指摘は報告の1行ごとに `{ "perspective": "要件"|"テスト"|"分割", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix" }`、`uncertain` の候補は `{ "task", "q" }` にする。文言は報告のまま写し、まとめたり言い換えたりしない。「指摘なし」なら両方を空配列にする。exit 1 なら、理由に従って JSON を直してやり直す。ただし記録済みという理由なら、やり直さない
+3. 報告を JSON にして記録する。Write ツールで `<P>/.tasque/tmp/plan-review.json` に `{ "findings": [...], "uncertain": [...] }` を書き、`cd "<P>" && node $S/record-plan-review.mjs --result-file .tasque/tmp/plan-review.json` を実行する。指摘は報告の1行ごとに `{ "perspective": "要件"|"テスト"|"分割"|"過剰", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix" }`、`uncertain` の候補は `{ "task", "q" }` にする。文言は報告のまま写し、まとめたり言い換えたりしない。「指摘なし」なら両方を空配列にする。exit 1 なら、理由に従って JSON を直してやり直す。ただし記録済みという理由なら、やり直さない
 
 ### 返事に応じて進める
 

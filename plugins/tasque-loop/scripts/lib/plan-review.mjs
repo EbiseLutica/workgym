@@ -3,7 +3,7 @@ import { RUN_ID } from "./contract.mjs";
 import { draftPaths, readJson } from "./plan-check.mjs";
 import { SEVERITIES } from "./review.mjs";
 
-export const PLAN_PERSPECTIVES = ["要件", "テスト", "分割"];
+export const PLAN_PERSPECTIVES = ["要件", "テスト", "分割", "過剰"];
 
 const FINDING_KEYS = ["perspective", "severity", "location", "problem", "fix"];
 const UNCERTAIN_KEYS = ["task", "q"];

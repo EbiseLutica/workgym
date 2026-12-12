@@ -43,7 +43,11 @@ const isIso = (s) => typeof s === "string" && new Date(s).toISOString() === s;
 test("指摘と uncertain の候補を原文のまま、Red 確認を通った下書きのハッシュと一緒に記録する", async () => {
   const { record, stored, plan } = await drafted();
   const result = {
-    findings: [finding(), finding({ perspective: "分割", severity: "nit", location: "T2" })],
+    findings: [
+      finding(),
+      finding({ perspective: "分割", severity: "nit", location: "T2" }),
+      finding({ perspective: "過剰", location: "T1", problem: "使い手のないオプション", fix: "out_of_scope に回す" }),
+    ],
     uncertain: [{ task: "T2", q: "引数が空文字のときはどうするか" }],
   };
   const r = record(result);
