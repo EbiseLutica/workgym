@@ -4,6 +4,18 @@
 
 テストは `plugins/tasque-loop` で `node --test` を実行する。
 
+### stable ブランチへの反映
+
+`tasque-stable` は、マーケットプレイスからのインストール（`ebiselutica/workgym#tasque-stable`）が参照するブランチ。PR が main にマージされた後、反映を頼まれたら、`tasque-stable` を `origin/main` まで fast-forward する。
+
+```
+git fetch origin
+git push origin origin/main:refs/heads/tasque-stable
+```
+
+- 強制 push はしない。fast-forward にならない（`tasque-stable` が main の祖先でない）ときは、そのことを伝えて止まる
+- 反映した範囲に、頼まれた PR 以外のマージも含まれていれば、そのことを伝える
+
 ### パスの扱い
 
 パスを比較・照合・変換するコードは、`plugins/tasque-loop/scripts/lib/paths.mjs` の関数を使う。`toLowerCase()`・`normalize()`・`realpathSync` などで、比較用の正規化や正式な名前への変換を個別に書かない。足りない処理があれば、`paths.mjs` に足してから使う。
