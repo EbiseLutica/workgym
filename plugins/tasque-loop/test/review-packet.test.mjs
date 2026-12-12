@@ -24,7 +24,6 @@ const plan = () => ({
       delete: ["src/old.js"],
       tests: [],
       acceptance: [],
-      max_diff: { lines: 100, files: 10 },
       uncertain: [],
     },
   ],

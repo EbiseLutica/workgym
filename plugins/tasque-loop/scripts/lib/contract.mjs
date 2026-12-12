@@ -184,15 +184,6 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
       });
     }
 
-    if (!isObject(task.max_diff)) err(`${where}.max_diff`, "オブジェクトが必要");
-    else {
-      for (const key of ["lines", "files"]) {
-        if (!Number.isInteger(task.max_diff[key]) || task.max_diff[key] <= 0) {
-          err(`${where}.max_diff.${key}`, "正の整数が必要");
-        }
-      }
-    }
-
     if (!Array.isArray(task.uncertain)) err(`${where}.uncertain`, "配列が必要");
     else {
       task.uncertain.forEach((u, j) => {

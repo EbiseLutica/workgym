@@ -104,7 +104,7 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
 
 1. plan-reviewer が終わっていなければ、終わるのを待つ（終わったという通知を待つ。様子を見に行ったり、ポーリングしたりしない）
 2. 報告の形を確かめる（下の「サブエージェントの完了の確かめ方」）。やり直しても満たさなければ、エラーの内容を人間に見せ、契約のレビューなしで進めてよいかを聞く。進めてよいと言われたら、記録せずに下の「返事に応じて進める」へ。「未読: <パス>」があれば、そのファイルを読ませ直す
-3. 報告を JSON にして記録する。Write ツールで `<P>/.tasque/tmp/plan-review.json` に `{ "findings": [...], "uncertain": [...] }` を書き、`cd "<P>" && node $S/record-plan-review.mjs --result-file .tasque/tmp/plan-review.json` を実行する。指摘は報告の1行ごとに `{ "perspective": "要件"|"テスト"|"分割", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix" }`、`uncertain` の候補は `{ "task", "q" }` にする。文言は報告のまま写し、まとめたり言い換えたりしない。「指摘なし」なら両方を空配列にする。exit 1 なら、理由に従って JSON を直してやり直す。ただし記録済みという理由なら、やり直さない
+3. 報告を JSON にして記録する。Write ツールで `<P>/.tasque/tmp/plan-review.json` に `{ "findings": [...], "uncertain": [...] }` を書き、`cd "<P>" && node $S/record-plan-review.mjs --result-file .tasque/tmp/plan-review.json` を実行する。指摘は報告の1行ごとに `{ "perspective": "要件"|"テスト"|"分割"|"過剰", "severity": "blocker"|"major"|"minor"|"nit", "location", "problem", "fix" }`、`uncertain` の候補は `{ "task", "q" }` にする。文言は報告のまま写し、まとめたり言い換えたりしない。「指摘なし」なら両方を空配列にする。exit 1 なら、理由に従って JSON を直してやり直す。ただし記録済みという理由なら、やり直さない
 
 ### 返事に応じて進める
 
@@ -240,8 +240,8 @@ post の結果の `diff.changed` に挙がったパスから `diff.deleted` の�
 ## 5. PR
 
 1. `.tasque/current` を消す
-2. `node $S/verify.mjs --run <run> --phase pr` を実行する。落ちたら結果を人間に見せて止める。`pr_size` だけが落ちた場合は、変更のうち受け入れテストが占める行数も添える（テストは承認時に人間が読んでいるので、超過を受け入れるかどうかの判断材料になる）。受け入れるかどうかは人間が決める
-3. verify pr が通ったら、基点が進んでいないかを確かめる。`git fetch origin <base>` のあと `git rev-list --count HEAD..refs/remotes/origin/<base>` を実行する。1 以上なら、進んでいるコミット数を人間に知らせ、PR 本文の「検証していないこと」に、その分を取り込んだ状態では確かめていないと書いて先へ進む。**このランでは基点を取り込まない（merge も rebase もしない）。** 取り込むと、承認時の基点からの差分に他人の変更が混ざり、verify pr の `scope`・`pr_size`・`tests_intact` が落ちうる。取り込んだ状態の確認は、PR の CI かマージ時に任せる。fetch できなければ、確かめられなかったことを「検証していないこと」に書く
+2. `node $S/verify.mjs --run <run> --phase pr` を実行する。落ちたら結果を人間に見せて止める
+3. verify pr が通ったら、基点が進んでいないかを確かめる。`git fetch origin <base>` のあと `git rev-list --count HEAD..refs/remotes/origin/<base>` を実行する。1 以上なら、進んでいるコミット数を人間に知らせ、PR 本文の「検証していないこと」に、その分を取り込んだ状態では確かめていないと書いて先へ進む。**このランでは基点を取り込まない（merge も rebase もしない）。** 取り込むと、承認時の基点からの差分に他人の変更が混ざり、verify pr の `scope`・`tests_intact` が落ちうる。取り込んだ状態の確認は、PR の CI かマージ時に任せる。fetch できなければ、確かめられなかったことを「検証していないこと」に書く
 4. `git push -u origin HEAD` で push し、`gh pr create --base <base> --body-file <本文のパス>`（タイトルは `--title`）で PR を作る。`gh` や remote が使えなければ、コミットまでで止めてそう報告する。本文のうちレビュー欄を除いた部分を Write ツールで `<P>/.tasque/tmp/pr-draft.md` に書き、`cd "<P>" && node $S/render-pr-body.mjs --run <run> --body-file .tasque/tmp/pr-draft.md` を実行する。記録から作ったレビュー欄が末尾に足され、出来上がった本文のパスが標準出力に出る。そのパスを `--body-file` に渡す。レビューの記録が欠けていると exit 1 になるので、抜けたレビューや記録を済ませてからやり直す。レビュー欄を自分で書いて回避しない。対象リポジトリに PR テンプレートがあれば、pr-draft.md はそれに沿って書く。pr-draft.md に入れるもの:
    - 要件の要約（issue なら `Closes #<番号>`）
    - 読む順序: タスクの順にコミットと `title`・`goal`

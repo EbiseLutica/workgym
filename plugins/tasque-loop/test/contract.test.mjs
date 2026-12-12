@@ -90,13 +90,10 @@ test("絶対パス・バックスラッシュ・.. を含むパスを弾く", ()
   }
 });
 
-test("raised_by と max_diff の値を検査する", () => {
+test("raised_by の値を検査する", () => {
   const plan = example();
   plan.tasks[0].uncertain[0].raised_by = "human";
-  plan.tasks[0].max_diff.lines = 0;
-  const errors = validatePlan(plan);
-  assert.ok(hasError(errors, "raised_by"));
-  assert.ok(hasError(errors, "max_diff.lines"));
+  assert.ok(hasError(validatePlan(plan), "raised_by"));
 });
 
 test("isAllowed は allow に一致し deny に一致しないパスだけを許す", () => {

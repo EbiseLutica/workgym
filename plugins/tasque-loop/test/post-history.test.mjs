@@ -24,7 +24,6 @@ const T1 = {
   out_of_scope: [],
   tests: ["test/check.mjs"],
   acceptance: [{ cmd: "node test/check.mjs", why: "impl.txt の中身" }],
-  max_diff: { lines: 10, files: 5 },
   uncertain: [],
 };
 

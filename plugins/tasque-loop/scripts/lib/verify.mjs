@@ -153,11 +153,11 @@ export async function verifyPre(projectDir, run, taskId) {
 
 /**
  * 実装後の検査。基点からの変更がプロジェクト内で、保護パス（.git・.claude・CLAUDE.md・tasque の設定・.gitignore）と deny に当たらず、
- * diff 上限に収まり、どのタスクのテストも手つかずで、受け入れコマンドが通ることを確かめる。
+ * どのタスクのテストも手つかずで、受け入れコマンドが通ることを確かめる。差分の量は diff に記録するだけで、合否には使わない。
  * 保護パスはガードも止めるが、受け入れコマンドなどガードを通らない経路の変更もここで落とす。
  * allow は想定範囲の目安なので、その外の変更では落とさず diff.outside_allow に記録する（レビューと PR で人間に見せる）。
  * 追跡済みのファイルの削除は、契約の delete に挙がったものだけを認める（allow に一致していても、宣言のない削除は scope で落とす）。
- * delete に挙がったファイルは消えたままでなければならず、diff 上限の行数とファイル数には数えない（件数は diff.deleted に残す）。
+ * delete に挙がったファイルは消えたままでなければならず、記録する差分の行数とファイル数には数えない（件数は diff.deleted に残す）。
  * 受け入れコマンドが作業ツリーを書き換えうるため、変更の一覧はコマンドの前後で取り、判定は後の一覧で行う。
  */
 export async function verifyPost(projectDir, run, taskId) {
@@ -202,13 +202,6 @@ export async function verifyPost(projectDir, run, taskId) {
   checks.push(portableNamesCheck(projectDir, changed));
 
   const size = diffSize(projectDir, layout, base, changed, config.diff_exclude, { skip: declared });
-  checks.push(
-    check(
-      "max_diff",
-      size.lines <= task.max_diff.lines && size.files <= task.max_diff.files,
-      `${size.lines}/${task.max_diff.lines} 行、${size.files}/${task.max_diff.files} ファイル${deletedNote(declared)}`,
-    ),
-  );
   checks.push(...commandChecks);
 
   const result = finish(run, taskId, "post", checks);
@@ -235,7 +228,6 @@ export async function verifyPost(projectDir, run, taskId) {
  * - 変更がプロジェクト内で保護パスに当たらず、追跡済みのファイルの削除はどれかのタスクの delete に挙がっている
  *   （どのタスクの allow にも一致しない変更は落とさず、diff.outside_allow に記録する）
  * - テストファイルの中身が承認時のハッシュと一致する
- * - PR の上限を超えない（delete に挙がったファイルの削除は行数にもファイル数にも数えず、diff.deleted に残す）
  * - test_cmd があれば全体テストが通り、全タスクの受け入れコマンドが通る
  */
 export async function verifyPr(projectDir, run) {
@@ -279,13 +271,6 @@ export async function verifyPr(projectDir, run) {
   checks.push(check("tests_intact", tampered.length === 0, tampered.length ? `承認時と違う: ${tampered.join(", ")}` : ""));
 
   const size = diffSize(projectDir, layout, base, changed, config.diff_exclude, { committedOnly: true, skip: declared });
-  checks.push(
-    check(
-      "pr_size",
-      size.lines <= config.pr.max_lines && size.files <= config.pr.max_files,
-      `${size.lines}/${config.pr.max_lines} 行、${size.files}/${config.pr.max_files} ファイル${deletedNote(declared)}`,
-    ),
-  );
   checks.push(...commandChecks);
 
   const result = {
@@ -366,10 +351,6 @@ function deletedSince(layout, base, { committedOnly = false } = {}) {
     .map(layout.toRel)
     .filter((f) => !f.startsWith(".tasque/"))
     .sort();
-}
-
-function deletedNote(deleted) {
-  return deleted.length > 0 ? `（ほかに削除 ${deleted.length} ファイル。上限には数えない）` : "";
 }
 
 /**

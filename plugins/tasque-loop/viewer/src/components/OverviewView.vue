@@ -41,7 +41,6 @@ const redWarned = (task) => (task.acceptance ?? []).some((a) => a.result && a.re
         <span v-if="t.delete?.length" class="lu-chip lu-chip--danger">削除 {{ t.delete.length }}</span>
         <span v-if="t.uncertain?.length" class="lu-chip lu-chip--primary">要判断 {{ t.uncertain.length }}</span>
       </span>
-      <span class="tv-dim">上限 {{ t.max_diff?.lines }} 行 / {{ t.max_diff?.files }} ファイル</span>
     </button>
   </section>
 </template>

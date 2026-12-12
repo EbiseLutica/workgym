@@ -19,7 +19,6 @@
       "deny": ["src/config/generated/**"],
       "delete": ["src/legacy-config.ts"],
       "out_of_scope": ["CLI 引数の追加は T2 でやる", "既存の設定キーの名前は変えない"],
-      "max_diff": { "lines": 150, "files": 4 },
       "uncertain": [{ "q": "設定ファイルが存在しないときにエラーにするか、既定値で動くか", "raised_by": "planner", "decision": null }],
       "acceptance": [
         {
@@ -45,7 +44,6 @@
       "depends_on": [],
       "allow": ["src/cli.ts"],
       "out_of_scope": ["設定の読み込み処理そのものは変えない"],
-      "max_diff": { "lines": 60, "files": 2 },
       "uncertain": [],
       "acceptance": [
         {
@@ -64,7 +62,6 @@
       "depends_on": [],
       "allow": ["README.md"],
       "out_of_scope": [],
-      "max_diff": { "lines": 40, "files": 1 },
       "uncertain": [],
       "acceptance": [],
       "tests": []

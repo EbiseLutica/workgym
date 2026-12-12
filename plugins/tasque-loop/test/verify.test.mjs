@@ -30,7 +30,6 @@ const task = (id, extra = {}) => ({
   out_of_scope: [],
   tests: ["test/check.mjs"],
   acceptance: [{ cmd: "node test/check.mjs", why: "impl.txt の中身" }],
-  max_diff: { lines: 5, files: 2 },
   uncertain: [],
   ...extra,
 });
@@ -124,17 +123,15 @@ test("post: pre を通っていなければ例外", async () => {
   await assert.rejects(verifyPost(dir, RUN, "T1"), /pre/);
 });
 
-test("post: deny の変更・テストの変更・diff 超過を検出する", async () => {
+test("post: deny の変更・テストの変更を検出する", async () => {
   const { dir, put } = await setup({ tasks: [task("T1", { deny: ["readme.md"] })] });
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
   put("README.md", "practice\nedited\n");
   put("test/check.mjs", "process.exit(0);\n");
-  put("src/big.txt", "a\nb\nc\nd\ne\nf\n");
   const names = failed(await verifyPost(dir, RUN, "T1"));
   assert.ok(names.includes("scope"));
   assert.ok(names.includes("tests_unchanged"));
-  assert.ok(names.includes("max_diff"));
 });
 
 test("post: allow の外の変更では落とさず、diff.outside_allow に記録する（テストと宣言どおりの削除は除く）", async () => {
@@ -151,7 +148,7 @@ test("post: allow の外の変更では落とさず、diff.outside_allow に記�
 });
 
 test("post・pr: 保護パス（CLAUDE.md・.claude・tasque.config.json・.gitignore）の変更は allow に関係なく scope で落とす", async () => {
-  const { dir, git, put } = await setup({ tasks: [task("T1", { max_diff: { lines: 50, files: 10 } })] });
+  const { dir, git, put } = await setup();
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
   const guarded = ["src/Claude.md", "src/.gitignore", ".claude/settings.json", "tasque.config.json"];
@@ -234,7 +231,6 @@ test("post: NUL を含むバイナリ扱いの変更も diff 量に数える", a
   put("src/impl.txt", "ok\n");
   put("src/data.txt", "\0\n" + "hidden\n".repeat(20));
   const post = await verifyPost(dir, RUN, "T1");
-  assert.deepEqual(failed(post), ["max_diff"]);
   assert.equal(post.diff.lines, 1 + 1 + 21);
 });
 
@@ -249,7 +245,6 @@ test("post: .gitattributes の -diff で diff 量を実際の行数より小さ�
   put("src/data.txt", "a\nb\n" + "hidden\n".repeat(20));
   const post = await verifyPost(dir, RUN, "T1");
   assert.ok(post.diff.lines >= 1 + 20, `lines=${post.diff.lines}`);
-  assert.deepEqual(failed(post), ["max_diff"]);
 });
 
 test("post: 非 ASCII 名のテストの変更も検出する", async () => {
@@ -262,8 +257,8 @@ test("post: 非 ASCII 名のテストの変更も検出する", async () => {
   assert.ok(post.diff.changed.includes("test/日本語.mjs"));
 });
 
-test("pr: コミット済みで範囲内なら通り、上限を超えれば落とす", async () => {
-  const { dir, git, put } = await setup({ config: { pr: { max_lines: 10 } } });
+test("pr: コミット済みなら通り、未コミットの変更があれば落とす", async () => {
+  const { dir, git, put } = await setup();
   put("src/impl.txt", "ok\n");
   git("add", "--", "src/impl.txt");
   git("commit", "-q", "-m", "feat: T1");
@@ -271,20 +266,17 @@ test("pr: コミット済みで範囲内なら通り、上限を超えれば落�
 
   put("src/pad.txt", "pad\n".repeat(20));
   assert.deepEqual(failed(await verifyPr(dir, RUN)), ["clean_tree"]);
-  git("add", "--", "src/pad.txt");
-  git("commit", "-q", "-m", "膨らませる");
-  assert.deepEqual(failed(await verifyPr(dir, RUN)), ["pr_size"]);
 });
 
 test("pr: 承認時の基点コミットを使う（main が進んでも差分を見失わない）", async () => {
-  const { dir, git, put } = await setup({ config: { pr: { max_lines: 10 } } });
+  const { dir, git, put } = await setup();
   put("src/impl.txt", "ok\n" );
   put("src/pad.txt", "pad\n".repeat(20));
   git("add", "--", "src/impl.txt", "src/pad.txt");
   git("commit", "-q", "-m", "feat: T1");
   git("branch", "-f", "main", "HEAD");
   const pr = await verifyPr(dir, RUN);
-  assert.deepEqual(failed(pr), ["pr_size"]);
+  assert.deepEqual(failed(pr), []);
   assert.ok(pr.diff.changed.includes("src/pad.txt"));
 });
 
@@ -410,7 +402,7 @@ test("red: 下書きの契約が不正なら例外", async () => {
 });
 
 test("post: Windows で扱えない名前のファイルができたら portable_names で落とす（POSIX でだけ作れる）", { skip: process.platform === "win32" }, async () => {
-  const { dir, put } = await setup({ tasks: [task("T1", { max_diff: { lines: 10, files: 5 } })] });
+  const { dir, put } = await setup();
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
   put("src/a\\b.txt", "x\n");
@@ -477,11 +469,10 @@ test("delete: 消したファイルを作り直すと delete_done で落とす",
   assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), ["delete_done"]);
 });
 
-test("delete: pr は契約どおりの削除を上限に数えず、宣言のない削除を scope で落とす", async () => {
+test("delete: pr は契約どおりの削除を差分の量に数えず、宣言のない削除を scope で落とす", async () => {
   const t = task("T1", { delete: ["src/old.txt"] });
   const { dir, git, put } = await setup({
     tasks: [t],
-    config: { pr: { max_lines: 10, max_files: 3 } },
     files: { "src/old.txt": OLD, "src/keep.txt": OLD },
   });
   await verifyPre(dir, RUN, "T1");
