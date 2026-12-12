@@ -240,8 +240,8 @@ post の結果の `diff.changed` に挙がったパスから `diff.deleted` の�
 ## 5. PR
 
 1. `.tasque/current` を消す
-2. `node $S/verify.mjs --run <run> --phase pr` を実行する。落ちたら結果を人間に見せて止める。`pr_size` だけが落ちた場合は、変更のうち受け入れテストが占める行数も添える（テストは承認時に人間が読んでいるので、超過を受け入れるかどうかの判断材料になる）。受け入れるかどうかは人間が決める
-3. verify pr が通ったら、基点が進んでいないかを確かめる。`git fetch origin <base>` のあと `git rev-list --count HEAD..refs/remotes/origin/<base>` を実行する。1 以上なら、進んでいるコミット数を人間に知らせ、PR 本文の「検証していないこと」に、その分を取り込んだ状態では確かめていないと書いて先へ進む。**このランでは基点を取り込まない（merge も rebase もしない）。** 取り込むと、承認時の基点からの差分に他人の変更が混ざり、verify pr の `scope`・`pr_size`・`tests_intact` が落ちうる。取り込んだ状態の確認は、PR の CI かマージ時に任せる。fetch できなければ、確かめられなかったことを「検証していないこと」に書く
+2. `node $S/verify.mjs --run <run> --phase pr` を実行する。落ちたら結果を人間に見せて止める
+3. verify pr が通ったら、基点が進んでいないかを確かめる。`git fetch origin <base>` のあと `git rev-list --count HEAD..refs/remotes/origin/<base>` を実行する。1 以上なら、進んでいるコミット数を人間に知らせ、PR 本文の「検証していないこと」に、その分を取り込んだ状態では確かめていないと書いて先へ進む。**このランでは基点を取り込まない（merge も rebase もしない）。** 取り込むと、承認時の基点からの差分に他人の変更が混ざり、verify pr の `scope`・`tests_intact` が落ちうる。取り込んだ状態の確認は、PR の CI かマージ時に任せる。fetch できなければ、確かめられなかったことを「検証していないこと」に書く
 4. `git push -u origin HEAD` で push し、`gh pr create --base <base> --body-file <本文のパス>`（タイトルは `--title`）で PR を作る。`gh` や remote が使えなければ、コミットまでで止めてそう報告する。本文のうちレビュー欄を除いた部分を Write ツールで `<P>/.tasque/tmp/pr-draft.md` に書き、`cd "<P>" && node $S/render-pr-body.mjs --run <run> --body-file .tasque/tmp/pr-draft.md` を実行する。記録から作ったレビュー欄が末尾に足され、出来上がった本文のパスが標準出力に出る。そのパスを `--body-file` に渡す。レビューの記録が欠けていると exit 1 になるので、抜けたレビューや記録を済ませてからやり直す。レビュー欄を自分で書いて回避しない。対象リポジトリに PR テンプレートがあれば、pr-draft.md はそれに沿って書く。pr-draft.md に入れるもの:
    - 要件の要約（issue なら `Closes #<番号>`）
    - 読む順序: タスクの順にコミットと `title`・`goal`

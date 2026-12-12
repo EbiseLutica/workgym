@@ -44,7 +44,7 @@ test("承認後に書き換えられた契約は読み込みで弾く", async ()
   approvePlan(dir, plan);
   const { approved } = runPaths(dir, plan.run);
   chmodSync(approved, 0o644);
-  writeFileSync(approved, readFileSync(approved, "utf8").replace('"lines": 150', '"lines": 300'));
+  writeFileSync(approved, readFileSync(approved, "utf8").replace("既存の設定キーの名前は変えない", "設定キーの名前を変えてよい"));
   assert.throws(() => loadApproved(dir, plan.run), /書き換えられている/);
 });
 

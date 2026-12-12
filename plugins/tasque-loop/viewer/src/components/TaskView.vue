@@ -11,10 +11,7 @@ defineProps({ task: { type: Object, required: true } });
     <p class="tv-summary tv-prewrap">{{ task.summary ?? "（要約なし）" }}</p>
     <h3 class="tv-label">仕様（goal）</h3>
     <MarkdownText class="tv-goal" :source="task.goal ?? ''" />
-    <p class="tv-dim">
-      上限 {{ task.max_diff?.lines }} 行 / {{ task.max_diff?.files }} ファイル
-      <template v-if="task.depends_on?.length"> ・ 依存 {{ task.depends_on.join(", ") }}</template>
-    </p>
+    <p v-if="task.depends_on?.length" class="tv-dim">依存 {{ task.depends_on.join(", ") }}</p>
   </section>
 
   <section v-if="task.uncertain?.length" class="lu-card lu-stack lu-stack--gap-2">

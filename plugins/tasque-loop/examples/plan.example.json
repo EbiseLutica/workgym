@@ -21,7 +21,6 @@
       "acceptance": [
         { "cmd": "npm test -- config", "why": "既定値の補完と不正値の拒否" }
       ],
-      "max_diff": { "lines": 150, "files": 4 },
       "uncertain": [
         {
           "q": "設定ファイルが存在しないときにエラーにするか、既定値で動くか",
@@ -42,7 +41,6 @@
       "acceptance": [
         { "cmd": "npm test -- cli", "why": "--config 指定時と未指定時の読み込み先" }
       ],
-      "max_diff": { "lines": 60, "files": 2 },
       "uncertain": []
     }
   ]
