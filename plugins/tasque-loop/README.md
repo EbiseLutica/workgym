@@ -73,6 +73,27 @@
 
 `tasque.config.json` は必ずコミットしてください。git に無視されていると新しい worktree に入らず既定値で動いてしまうため、`baseline`・`red`・`pre` で warning を出します。
 
+## ユーザー設定（~/.claude/tasque-loop.json）
+
+マシンやアカウントに依存する設定は、プロジェクトではなくユーザー単位のファイルに置きます（`CLAUDE_CONFIG_DIR` があればその下）。コミットはしません。すべて任意です。
+
+```json
+{
+  "reviewer": {
+    "mode": "codex",
+    "codex_models": { "heavy": "gpt-6.2-sol", "light": "gpt-6-luna" }
+  }
+}
+```
+
+| キー | 既定値 | 説明 |
+| --- | --- | --- |
+| `reviewer.mode` | `"claude"` | `claude` は reviewer と plan-reviewer をサブエージェントで動かします。`codex` はローカルの codex CLI（サインイン済み）で動かします。implementer と planner は変わりません |
+| `reviewer.codex_models.heavy` | `"gpt-6.2-sol"` | codex モードで opus の枠（plan-reviewer、要件・正確性の reviewer）に使うモデル |
+| `reviewer.codex_models.light` | `"gpt-6-luna"` | codex モードで sonnet の枠（整合の reviewer）に使うモデル |
+
+codex モードでは、`codex-review.mjs` がエージェントの定義と依頼をつないだプロンプトを `codex exec --sandbox read-only --ephemeral` に渡し、最後の返答をファイルに書きます。run スキルは最初に `reviewer-config.mjs` で設定を読み、codex がサインインしていなければ止まります。codex が失敗したときに Claude のレビュワーへ切り替えることはしません。
+
 ## モノレポ
 
 プロジェクトはリポジトリのサブディレクトリでも構いません。検査は git の出力をリポジトリ全体で受け取り、プロジェクトからの相対パスに直して照合します。プロジェクトの外の変更はスコープ違反になります。
