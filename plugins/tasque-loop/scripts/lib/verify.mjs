@@ -3,11 +3,20 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runCommand } from "./command.mjs";
 import { CONFIG_FILE, loadConfig, testCommand } from "./config.mjs";
-import { guardedKind, isDeclaredDelete, isDenied, isTestPath, matchesAny, validatePlan } from "./contract.mjs";
+import {
+  amendedPaths,
+  declaredDeletes,
+  guardedKind,
+  isDeclaredDelete,
+  isDenied,
+  isTestPath,
+  matchesAny,
+  validatePlan,
+} from "./contract.mjs";
 import { currentBranch, git, headCommit, isIgnored, isOutsideProject, isTrackedAs, repoLayout } from "./git.mjs";
-import { isSamePath, portablePathError } from "./paths.mjs";
+import { isSamePath, portablePathError, toProjectRelative } from "./paths.mjs";
 import { draftDigest, draftPaths } from "./plan-check.mjs";
-import { baselinePath, loadApproval, runPaths, sha256Of, taskFile } from "./run.mjs";
+import { baselinePath, loadAmendments, loadApproval, runPaths, sha256Of, taskFile } from "./run.mjs";
 
 /**
  * ランの基点の記録。worktree を作った直後、planner より前に走らせる（run id はまだない）。
@@ -106,8 +115,9 @@ export function statusMark(r) {
 
 /**
  * 実装前の検査。作業ツリーがクリーンで、planner のテストがコミット済みで、ベースブランチの上にいないことを確かめる。
- * 契約の delete に挙がったファイルがあれば、それらが追跡済みで実在することも確かめる。
- * 通れば HEAD をこのタスクの基点として記録し、delete のファイルを git rm で消す（削除はこのタスクの変更になる）。
+ * 契約の delete に挙がったファイルがあれば、それらが追跡済みであることも確かめる。
+ * 通れば HEAD をこのタスクの基点として記録する。delete のファイルはここでは消さず、post が消す
+ * （implementer が消す前の中身を読んで、改名・移動できるように）。
  * 基点の記録がすでにあるタスクには使えない（基点を動かさないため）。
  */
 export async function verifyPre(projectDir, run, taskId) {
@@ -141,13 +151,7 @@ export async function verifyPre(projectDir, run, taskId) {
   );
 
   const result = { ...finish(run, taskId, "pre", checks), warnings };
-  if (result.ok) {
-    // git rm が失敗したときに基点だけが残って pre をやり直せなくならないよう、消してから基点を記録する
-    const base = headCommit(projectDir);
-    if (deletes.length > 0) git(projectDir, ["--literal-pathspecs", "rm", "-q", "--", ...deletes]);
-    writeState(projectDir, run, taskId, { base });
-    result.deleted = deletes;
-  }
+  if (result.ok) writeState(projectDir, run, taskId, { base: headCommit(projectDir) });
   return save(projectDir, run, `${taskId}.pre`, result);
 }
 
@@ -156,14 +160,21 @@ export async function verifyPre(projectDir, run, taskId) {
  * どのタスクのテストも手つかずで、受け入れコマンドが通ることを確かめる。差分の量は diff に記録するだけで、合否には使わない。
  * 保護パスはガードも止めるが、受け入れコマンドなどガードを通らない経路の変更もここで落とす。
  * allow は想定範囲の目安なので、その外の変更では落とさず diff.outside_allow に記録する（レビューと PR で人間に見せる）。
- * 追跡済みのファイルの削除は、契約の delete に挙がったものだけを認める（allow に一致していても、宣言のない削除は scope で落とす）。
- * delete に挙がったファイルは消えたままでなければならず、記録する差分の行数とファイル数には数えない（件数は diff.deleted に残す）。
+ * 最初に、契約の delete と削除の追補に挙がったファイルのうち、まだ追跡されているものを git rm で消す（受け入れコマンドは消した後で走る）。
+ * 追跡済みのファイルの削除は、それらに挙がったものだけを認める（allow に一致していても、宣言のない削除は scope で落とす）。
+ * 消すファイルは消えたままでなければならず、記録する差分の行数とファイル数には数えない（件数は diff.deleted に残す）。
+ * 人間が追補で許した deny のファイルとテストの編集は、そのパスに限って scope と tests_unchanged で落とさない。
  * 受け入れコマンドが作業ツリーを書き換えうるため、変更の一覧はコマンドの前後で取り、判定は後の一覧で行う。
  */
 export async function verifyPost(projectDir, run, taskId) {
   const { plan, task, config } = load(projectDir, run, taskId);
   const { base } = readState(projectDir, run, taskId);
   const layout = repoLayout(projectDir);
+  const amendments = loadAmendments(projectDir, run);
+  const deletes = declaredDeletes(task, amendments);
+  const editDenied = amendedPaths(amendments, taskId, "edit_denied");
+  const editTests = amendedPaths(amendments, taskId, "edit_test");
+  applyDeletes(projectDir, deletes);
 
   const before = changedSince(layout, base);
   const commandChecks = [];
@@ -176,14 +187,14 @@ export async function verifyPost(projectDir, run, taskId) {
   const note = moved ? `（受け入れコマンドの実行中に変更の一覧が変わった。実行前: ${before.join(", ") || "なし"}）` : "";
 
   const removed = deletedSince(layout, base);
-  const declared = removed.filter((f) => isDeclaredDelete(f, task));
+  const declared = removed.filter((f) => deletes.includes(f));
 
   const checks = [];
   const outside = changed.filter(
     (f) =>
       isOutsideProject(f) ||
       guardedKind(f) !== null ||
-      (removed.includes(f) ? !isDeclaredDelete(f, task) : isDenied(f, task)),
+      (removed.includes(f) ? !deletes.includes(f) : isDenied(f, task) && !editDenied.includes(f)),
   );
   checks.push(check("scope", outside.length === 0, (outside.length ? `範囲外: ${outside.join(", ")}` : "") + note));
   const outsideAllow = changed.filter(
@@ -191,12 +202,10 @@ export async function verifyPost(projectDir, run, taskId) {
   );
 
   // git rm の後に作り直したファイルは、未追跡のまま差分上は削除に見えるので、ディスク上の有無も見る
-  const remaining = (task.delete ?? []).filter(
-    (p) => !declared.includes(p) || existsSync(join(projectDir, p)),
-  );
+  const remaining = deletes.filter((p) => !declared.includes(p) || recreated(projectDir, p, changed));
   checks.push(check("delete_done", remaining.length === 0, remaining.length ? `消えていない: ${remaining.join(", ")}` : ""));
 
-  const touched = changed.filter((f) => isTestPath(f, plan));
+  const touched = changed.filter((f) => isTestPath(f, plan) && !editTests.includes(f));
   checks.push(check("tests_unchanged", touched.length === 0, (touched.length ? `変更された: ${touched.join(", ")}` : "") + note));
 
   checks.push(portableNamesCheck(projectDir, changed));
@@ -213,6 +222,7 @@ export async function verifyPost(projectDir, run, taskId) {
     outside_allow: outsideAllow,
     ...(moved ? { before_commands: before } : {}),
   };
+  result.amendments = amendments.filter((a) => a.task === taskId);
   appendPostHistory(projectDir, run, taskId, {
     at: new Date().toISOString(),
     ok: result.ok,
@@ -225,9 +235,9 @@ export async function verifyPost(projectDir, run, taskId) {
 /**
  * PR 前の検査。承認時の基点コミットからのラン全体の変更について、次を確かめる。
  * - 作業ツリーがクリーン（コマンドの実行前後とも）
- * - 変更がプロジェクト内で保護パスに当たらず、追跡済みのファイルの削除はどれかのタスクの delete に挙がっている
+ * - 変更がプロジェクト内で保護パスに当たらず、追跡済みのファイルの削除はどれかのタスクの delete か削除の追補に挙がっている
  *   （どのタスクの allow にも一致しない変更は落とさず、diff.outside_allow に記録する）
- * - テストファイルの中身が承認時のハッシュと一致する
+ * - テストファイルの中身が承認時のハッシュと一致する（人間が追補で編集を許したテストは除く）
  * - test_cmd があれば全体テストが通り、全タスクの受け入れコマンドが通る
  */
 export async function verifyPr(projectDir, run) {
@@ -255,9 +265,10 @@ export async function verifyPr(projectDir, run) {
   const checks = [];
   checks.push(check("clean_tree", dirty.length === 0, dirty.length ? `未コミットの変更: ${dirty.join(", ")}` : ""));
 
+  const amendments = loadAmendments(projectDir, run);
   const changed = changedSince(layout, base, { committedOnly: true });
   const removed = deletedSince(layout, base, { committedOnly: true });
-  const declared = removed.filter((f) => plan.tasks.some((t) => isDeclaredDelete(f, t)));
+  const declared = removed.filter((f) => plan.tasks.some((t) => isDeclaredDelete(f, t, amendments)));
   const orphan = changed.filter(
     (f) => isOutsideProject(f) || guardedKind(f) !== null || (removed.includes(f) && !declared.includes(f)),
   );
@@ -267,7 +278,8 @@ export async function verifyPr(projectDir, run) {
   );
   checks.push(portableNamesCheck(projectDir, changed));
 
-  const tampered = testsTampered(projectDir, plan, approval);
+  const editedTests = amendments.filter((a) => a.kind === "edit_test").map((a) => a.path);
+  const tampered = testsTampered(projectDir, plan, approval).filter((t) => !editedTests.includes(t));
   checks.push(check("tests_intact", tampered.length === 0, tampered.length ? `承認時と違う: ${tampered.join(", ")}` : ""));
 
   const size = diffSize(projectDir, layout, base, changed, config.diff_exclude, { committedOnly: true, skip: declared });
@@ -279,6 +291,7 @@ export async function verifyPr(projectDir, run) {
     ok: checks.every((c) => c.ok),
     checks,
     diff: { base, changed, ...size, deleted: declared, outside_allow: outsideAllow },
+    amendments,
   };
   return save(projectDir, run, "pr", result);
 }
@@ -410,6 +423,31 @@ function countLines(text) {
 function isTracked(projectDir, file, dirty) {
   const r = spawnSync("git", ["ls-files", "--error-unmatch", "--", file], { cwd: projectDir });
   return r.status === 0 && !dirty.some((f) => isSamePath(f, file));
+}
+
+/**
+ * 消すファイルのうち、まだインデックスに載っているものを git rm する。消し済みのもの（前回の post や旧版の pre）は飛ばす。
+ * 大文字小文字だけの改名（Foo.cs → foo.cs）では、ディスク上のファイルはすでに新しい名前の中身なので、
+ * インデックスからだけ外してファイルは残す。implementer が消す予定のファイルを編集していても、宣言どおりに消す。
+ */
+function applyDeletes(projectDir, deletes) {
+  for (const p of deletes) {
+    if (!isTrackedAs(projectDir, p)) continue;
+    const onDisk = existsSync(join(projectDir, p)) ? toProjectRelative(projectDir, p) : null;
+    const renamedCase = onDisk !== null && onDisk !== p && isSamePath(onDisk, p);
+    git(projectDir, ["--literal-pathspecs", "rm", "-q", renamedCase ? "--cached" : "-f", "--", p]);
+  }
+}
+
+/**
+ * 消したはずのファイル p が作り直されているか。大文字小文字を区別しないファイルシステムでは、
+ * 大文字小文字だけ改名した新しいファイルも p として見える。ディスク上の正式な名前が p と違い、
+ * その名前が変更の一覧に載っている（git が別のファイルとして見ている）ときだけ、作り直しに数えない。
+ */
+function recreated(projectDir, p, changed) {
+  if (!existsSync(join(projectDir, p))) return false;
+  const onDisk = toProjectRelative(projectDir, p);
+  return onDisk === p || !changed.includes(onDisk);
 }
 
 function sameList(a, b) {

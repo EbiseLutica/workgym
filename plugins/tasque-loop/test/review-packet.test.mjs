@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { writeReviewPacket } from "../scripts/lib/review-packet.mjs";
 import { recordReview } from "../scripts/lib/review.mjs";
-import { appendEscalation, approvePlan, recordAnswer } from "../scripts/lib/run.mjs";
+import { appendAmendment, appendEscalation, approvePlan, recordAnswer } from "../scripts/lib/run.mjs";
 import { verifyBaseline, verifyPost, verifyPre } from "../scripts/lib/verify.mjs";
 import { makeRepo } from "./helpers.mjs";
 
@@ -117,6 +117,17 @@ test("ラウンド2は1ラウンド目の修正対象の指摘だけを載せる
   assert.ok(!text.includes("繰り越す指摘"));
   assert.ok(text.includes("質問です"));
   assert.ok(text.includes("回答です"));
+});
+
+test("人間が許した例外（追補）があれば、種類とパスを載せる", async () => {
+  const repo = await implemented();
+  assert.ok(!packet(repo).includes("人間が許した例外"));
+  appendEscalation(repo.dir, "r1", { task: "T1", q: "a.js も消したい" });
+  recordAnswer(repo.dir, "r1", { task: "T1", answer: "いいよ" });
+  appendAmendment(repo.dir, "r1", { task: "T1", kind: "delete", path: "src/a.js", escalation: 1 });
+  const text = packet(repo);
+  assert.ok(text.includes("## 人間が許した例外（契約の追補）"));
+  assert.ok(text.includes("- 削除: `src/a.js`（エスカレーション 1 の回答）"));
 });
 
 test("直近の post が通っていない、ラウンド1の記録がないのにラウンド2、なら例外", async () => {

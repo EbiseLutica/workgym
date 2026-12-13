@@ -69,6 +69,7 @@ export function buildRecord(projectDir, run) {
       reviews: reviews.map(({ at, verdict, text }) => ({ at, verdict, text })),
       decisions: plan.tasks.flatMap((t) => t.uncertain.map((u) => ({ task: t.id, q: u.q, decision: u.decision }))),
       escalations: escalations.map((e) => ({ task: e.task, q: e.q, answer: "answer" in e ? e.answer : null })),
+      amendments: (readOptional(paths.amendments) ?? []).map(({ task, kind, path, escalation }) => ({ task, kind, path, escalation })),
     },
   };
 }

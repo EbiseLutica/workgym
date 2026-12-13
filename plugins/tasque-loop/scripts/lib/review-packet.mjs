@@ -5,7 +5,9 @@ import { inlineCode } from "./markdown.mjs";
 import { loadConfig } from "./config.mjs";
 import { git } from "./git.mjs";
 import { REVIEW_ROUNDS, reviewRounds } from "./review.mjs";
-import { loadApproved, runPaths, taskFile } from "./run.mjs";
+import { loadAmendments, loadApproved, runPaths, taskFile } from "./run.mjs";
+
+const AMENDMENT_LABELS = { delete: "削除", edit_denied: "deny のファイルの編集", edit_test: "受け入れテストの編集" };
 
 /**
  * reviewer に読ませる資料を .tasque/tmp/review-<タスク>-<ラウンド>.md に書き、そのパスを返す。
@@ -38,6 +40,17 @@ export function writeReviewPacket(projectDir, run, { task: taskId, round }) {
   );
   if (answered.length > 0) {
     sections.push(section("エスカレーションと人間の回答", fenced(JSON.stringify(answered.map(({ q, answer }) => ({ q, answer })), null, 2), "json")));
+  }
+
+  const amendments = loadAmendments(projectDir, run).filter((a) => a.task === taskId);
+  if (amendments.length > 0) {
+    const lines = amendments.map((a) => `- ${AMENDMENT_LABELS[a.kind]}: ${inlineCode(a.path)}（エスカレーション ${a.escalation} の回答）`);
+    sections.push(
+      section(
+        "人間が許した例外（契約の追補）",
+        ["承認後に、エスカレーションへの回答で人間が許した。これらのパスに限って、契約の制限の外の変更は誤りではない。", ...lines].join("\n"),
+      ),
+    );
   }
 
   if (round === 2) {
@@ -100,7 +113,7 @@ function fileSections(projectDir, { base, changed, deleted, outside_allow: outsi
     section("既存のファイルの変更", modifiedLines.length ? modifiedLines.join("\n") : "ない。"),
     section("新規ファイル（ワークツリーのパス）", newLines.length ? newLines.join("\n") : "ない。"),
   ];
-  if (deleted.length > 0) sections.push(section("契約どおりに削除したファイル（読まなくてよい）", bullets(deleted)));
+  if (deleted.length > 0) sections.push(section("契約（と追補）どおりに削除したファイル（読まなくてよい）", bullets(deleted)));
   if (omitted.length > 0) {
     sections.push(section("中身を省いたファイル（diff_exclude。読まなくてよい）", omitted.map((f) => `- ${inlineCode(f)}${mark(f)}`).join("\n")));
   }

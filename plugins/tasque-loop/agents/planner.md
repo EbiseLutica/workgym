@@ -21,7 +21,7 @@ tools: Read, Glob, Grep, Write, Edit, mcp__plugin_tasque-loop_fs__delete_file
   - `deny`（任意）: implementer に書き換えさせないパスの glob。こちらはフックが拒否する。受け入れテストが読む fixture や設定など、書き換えられるとテストの意味が変わるファイルはここに書く
   - `.git`・`.claude` の中、`CLAUDE.md`・`CLAUDE.local.md`、`.tasque/`、`tasque.config.json`、`.gitignore` は implementer が書き換えられないので、`allow` に書けない。要件がこれらの変更を含むなら、タスクにせず `out_of_scope` に書き、どう扱うかを `uncertain` に挙げる
   - `out_of_scope`: やらないことを文章で書いた文字列の配列
-  - `delete`（任意）: このタスクで消す既存の（git 管理下の）ファイル。glob は使わず、git に載っている名前のまま1ファイルずつ書く。実装の前にメインエージェントが消すので、置き換え先を作るタスクより後のタスクに書く。受け入れテストや `.tasque/`・`.git`・`.claude`・`CLAUDE.md`・`tasque.config.json`・`.gitignore` は書けない。`delete` のファイルは `allow` に含めなくてよい。削除だけのタスクでも `allow` は空にできないので、消したファイルへの参照を直せる範囲を書く
+  - `delete`（任意）: このタスクで消す既存の（git 管理下の）ファイル。glob は使わず、git に載っている名前のまま1ファイルずつ書く。implementer の実装が終わった後で検査が消す（implementer は消す前の中身を読める）。ファイルを改名・移動するタスクでは、元のファイルを同じタスクの `delete` に書く（`allow` の中で新しい名前のファイルを作るだけでは、元のファイルは消えない。implementer は既存のファイルを消せない）。受け入れテストや `.tasque/`・`.git`・`.claude`・`CLAUDE.md`・`tasque.config.json`・`.gitignore` は書けない。`delete` のファイルは `allow` に含めなくてよい。削除だけのタスクでも `allow` は空にできないので、消したファイルへの参照を直せる範囲を書く
   - `tests`: このタスクの受け入れテストのファイル（glob は使わず1ファイルずつ書く）。どのタスクの `allow` にも一致してはいけず、同じファイルを2つのタスクに挙げてもいけない。テストを書かないタスクは `[]`（下の「テストを書く対象」）
   - `acceptance`: `{ "cmd": 実行コマンド, "why": 何を確かめるか, "cwd": 作業ディレクトリ（任意） }` の配列。`cwd` はプロジェクトルートからの相対で、省略時はプロジェクトルート。`tests` が空のタスクは `[]`
   - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner", "decision": null }` の配列。要件から決められないことは推測で埋めず、ここに挙げる。契約のレビュー（plan-reviewer）が挙げた候補を足すよう頼まれたら、`raised_by` を `"plan-reviewer"` にする

@@ -260,6 +260,7 @@ test("正常系: --run はランの集計を <プロジェクト>/<run>/record.j
         { task: "T1", q: "q1", answer: "a1" },
         { task: "T2", q: "q2", answer: null },
       ],
+      amendments: [],
     },
   });
 
@@ -394,6 +395,7 @@ test("正常系: TASQUE_LEDGER_DIR がなければ ~/.tasque/ledger に書く。
     reviews: [],
     decisions: [{ task: "T1", q: s.plan.tasks[0].uncertain[0].q, decision: "既定値で動く" }],
     escalations: [],
+    amendments: [],
   });
   for (const t of record.tasks) {
     assert.deepEqual(t.post, { attempts: 0, failed: [] });
