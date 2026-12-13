@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalPathError } from "./paths.mjs";
+import { absolutize, canonicalPathError } from "./paths.mjs";
 
 export const CONFIG_FILE = "tasque.config.json";
 
@@ -10,11 +10,14 @@ export const CONFIG_FILE = "tasque.config.json";
  *   null なら全体テストは走らせない
  * - diff_exclude: 記録する diff 量の計算から外すパス（lockfile、生成物など）。スコープ照合からは外さない
  * - command_timeout_sec: 受け入れコマンドや全体テスト1本あたりのタイムアウト
+ * - read_outside: ランの実行中にも読み取りを許す、プロジェクト外のディレクトリ（モノレポの隣のパッケージなど）。
+ *   プロジェクトからの相対パスか絶対パス。書き込みは許さない
  */
 export const DEFAULTS = {
   test_cmd: null,
   diff_exclude: [],
   command_timeout_sec: 600,
+  read_outside: [],
 };
 
 export function loadConfig(projectDir) {
@@ -23,7 +26,19 @@ export function loadConfig(projectDir) {
   const user = JSON.parse(readFileSync(file, "utf8"));
   const config = { ...DEFAULTS, ...user };
   testCommand(config);
+  readOutsideRoots(config, projectDir);
   return config;
+}
+
+/**
+ * 設定の read_outside を絶対パスの配列にする。相対パスはプロジェクトから解決する。形式が不正なら例外。
+ */
+export function readOutsideRoots(config, projectDir) {
+  const roots = config.read_outside ?? [];
+  if (!Array.isArray(roots) || !roots.every((r) => typeof r === "string" && r.trim() !== "")) {
+    throw new Error(`${CONFIG_FILE}: read_outside は空でない文字列（ディレクトリのパス）の配列にする`);
+  }
+  return roots.map((r) => absolutize(r, projectDir));
 }
 
 /**

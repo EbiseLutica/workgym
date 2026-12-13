@@ -204,11 +204,34 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
 }
 
 /**
- * パスがタスクの delete に挙がっているか。delete は追跡済みの名前そのままであることを検査済みなので、完全一致で照合する
- * （大文字小文字を区別するファイルシステムで、宣言のない別のファイルの削除を宣言どおりと取り違えないため）。
+ * 承認後に人間が許した例外（契約の追補）の種類。保護パスはどの種類でも開けない。
+ * - delete: 追跡済みのファイルの削除。契約の delete と同じく、post が git rm する
+ * - edit_denied: deny に一致するファイルの編集
+ * - edit_test: 受け入れテストの編集
  */
-export function isDeclaredDelete(path, task) {
-  return (task.delete ?? []).includes(path);
+export const AMENDMENT_KINDS = ["delete", "edit_denied", "edit_test"];
+
+/**
+ * 追補のうち、タスクと種類が一致するもののパス。
+ * 追補は例外を開ける側なので、照合は書かれた名前との完全一致で行う（別の書き方では開かない）。
+ */
+export function amendedPaths(amendments, taskId, kind) {
+  return amendments.filter((a) => a.task === taskId && a.kind === kind).map((a) => a.path);
+}
+
+/**
+ * タスクで消すファイル。契約の delete と、削除の追補を合わせたもの。
+ */
+export function declaredDeletes(task, amendments = []) {
+  return [...(task.delete ?? []), ...amendedPaths(amendments, task.id, "delete")];
+}
+
+/**
+ * パスがタスクで消すファイル（契約の delete か削除の追補）か。delete は追跡済みの名前そのままであることを検査済みなので、
+ * 完全一致で照合する（大文字小文字を区別するファイルシステムで、宣言のない別のファイルの削除を宣言どおりと取り違えないため）。
+ */
+export function isDeclaredDelete(path, task, amendments = []) {
+  return declaredDeletes(task, amendments).includes(path);
 }
 
 /**

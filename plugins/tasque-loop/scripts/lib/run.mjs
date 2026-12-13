@@ -1,8 +1,18 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { RUN_ID, TASK_ID, validatePlan } from "./contract.mjs";
-import { currentBranch } from "./git.mjs";
+import {
+  AMENDMENT_KINDS,
+  RUN_ID,
+  TASK_ID,
+  declaredDeletes,
+  guardedKind,
+  isDenied,
+  testOwner,
+  validatePlan,
+} from "./contract.mjs";
+import { currentBranch, isTrackedAs } from "./git.mjs";
+import { canonicalPathError, isSamePath } from "./paths.mjs";
 import { draftDigest, draftPaths, planDigest, readJson } from "./plan-check.mjs";
 
 export const REVIEW_VERDICTS = ["changes_requested", "approved"];
@@ -13,6 +23,7 @@ export const REVIEW_VERDICTS = ["changes_requested", "approved"];
  * - approval.json: 凍結した契約の sha256、承認日時、基点コミット、テストファイルの sha256
  * - baseline.json: 承認時に .tasque/baseline.json から写した基点の記録
  * - escalations.json: 実行中に implementer が上げた不確実な点と、それへの人間の回答（項目の追記と、未回答の項目への回答の記録だけ）
+ * - amendments.json: エスカレーションへの回答で人間が許した例外（契約の追補）。追記だけ
  * - reviews.json: 承認時に下書きから移した、人間のレビュー結果の記録
  * - plan-review.json: 承認時に下書きから移した、plan-reviewer のレビュー結果の記録
  */
@@ -25,6 +36,7 @@ export function runPaths(projectDir, run) {
     approval: join(dir, "approval.json"),
     baseline: join(dir, "baseline.json"),
     escalations: join(dir, "escalations.json"),
+    amendments: join(dir, "amendments.json"),
     reviews: join(dir, "reviews.json"),
     planReview: join(dir, "plan-review.json"),
   };
@@ -193,6 +205,69 @@ export function recordAnswer(projectDir, run, { task, answer }, { now = new Date
   list[index] = { ...list[index], answer, answered_at: now.toISOString() };
   writeFileSync(file, JSON.stringify(list, null, 2) + "\n");
   return list[index];
+}
+
+/**
+ * ランの追補（人間が許した例外）を読む。なければ空配列。
+ */
+export function loadAmendments(projectDir, run) {
+  const file = runPaths(projectDir, run).amendments;
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+}
+
+/**
+ * エスカレーションへの人間の回答で許された例外を、契約の追補として1件追記する。承認済みの契約は書き換えない。
+ * escalation は escalations.json の 1 始まりの番号で、同じタスクの回答済みの項目でなければならない。
+ * 省略すると、そのタスクの回答済みの項目のうち最後のものを使う。
+ * パスは1ファイルずつ正規形で書き、保護パスは開けない。種類ごとに次を確かめる。
+ * - delete: 追跡済みのファイルそのままの名前で、どのタスクのテストでもなく、どのタスクでもまだ消す予定にない
+ * - edit_denied: このタスクの deny に一致し、テストではない（テストは edit_test で開ける）
+ * - edit_test: どれかのタスクの tests に挙がった名前そのまま
+ */
+export function appendAmendment(projectDir, run, { task, kind, path, escalation }, { now = new Date() } = {}) {
+  const plan = loadApproved(projectDir, run);
+  const target = plan.tasks.find((t) => t.id === task);
+  if (!target) throw new Error(`run ${run} にタスク ${task} はない`);
+  if (!AMENDMENT_KINDS.includes(kind)) throw new Error(`kind は ${AMENDMENT_KINDS.join(" / ")} のいずれか`);
+
+  const escalations = readJson(runPaths(projectDir, run).escalations) ?? [];
+  if (escalation === undefined) {
+    escalation = escalations.findLastIndex((e) => e.task === task && "answer" in e) + 1;
+    if (escalation === 0) throw new Error(`タスク ${task} に回答済みのエスカレーションがない`);
+  }
+  const source = Number.isInteger(escalation) ? escalations[escalation - 1] : undefined;
+  if (!source) throw new Error(`エスカレーション ${escalation} はない`);
+  if (source.task !== task) throw new Error(`エスカレーション ${escalation} は ${source.task} のもの`);
+  if (!("answer" in source)) throw new Error(`エスカレーション ${escalation} はまだ回答されていない`);
+
+  if (typeof path !== "string" || path === "") throw new Error("path が空");
+  const shape = canonicalPathError(path, { glob: false });
+  if (shape) throw new Error(`${path}: ${shape}`);
+  const guarded = guardedKind(path);
+  if (guarded) throw new Error(`${path}: ${guarded}は追補でも開けない`);
+
+  const amendments = loadAmendments(projectDir, run);
+  if (amendments.some((a) => a.task === task && a.kind === kind && a.path === path)) {
+    throw new Error(`${task} の ${kind} の追補に ${path} はもうある`);
+  }
+  const owner = testOwner(path, plan);
+  if (kind === "delete") {
+    if (!isTrackedAs(projectDir, path)) throw new Error(`${path} は追跡済みのファイルではない。git に載っている名前のまま書く`);
+    if (owner) throw new Error(`${path} は ${owner.id} の受け入れテスト。消せない`);
+    const planned = plan.tasks.find((t) => declaredDeletes(t, amendments).some((p) => isSamePath(p, path)));
+    if (planned) throw new Error(`${path} は ${planned.id} で消す予定`);
+  } else if (kind === "edit_denied") {
+    if (owner) throw new Error(`${path} は ${owner.id} の受け入れテスト。edit_test で開ける`);
+    if (!isDenied(path, target)) throw new Error(`${path} は ${task} の deny に一致しない。追補は要らない`);
+  } else if (!plan.tasks.some((t) => t.tests.includes(path))) {
+    throw new Error(`${path} はどのタスクの tests にもない。tests に挙がった名前のまま書く`);
+  }
+
+  const entry = { task, kind, path, escalation, at: now.toISOString() };
+  amendments.push(entry);
+  const file = runPaths(projectDir, run).amendments;
+  writeFileSync(file, JSON.stringify(amendments, null, 2) + "\n");
+  return entry;
 }
 
 export class ContractError extends Error {

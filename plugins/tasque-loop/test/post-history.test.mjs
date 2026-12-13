@@ -105,12 +105,12 @@ test("post.json は戻り値と同じ中身で、毎回最新の結果で上書�
   const { dir, put, postJson } = await setup();
 
   const first = await verifyPost(dir, RUN, "T1");
-  assert.deepEqual(Object.keys(first).sort(), ["checks", "diff", "ok", "phase", "run", "task"]);
+  assert.deepEqual(Object.keys(first).sort(), ["amendments", "checks", "diff", "ok", "phase", "run", "task"]);
   assert.deepEqual(postJson(), JSON.parse(JSON.stringify(first)));
 
   put("src/impl.txt", "ok\n");
   const second = await verifyPost(dir, RUN, "T1");
-  assert.deepEqual(Object.keys(second).sort(), ["checks", "diff", "ok", "phase", "run", "task"]);
+  assert.deepEqual(Object.keys(second).sort(), ["amendments", "checks", "diff", "ok", "phase", "run", "task"]);
   assert.deepEqual(postJson(), JSON.parse(JSON.stringify(second)));
   assert.equal(postJson().ok, true);
 });

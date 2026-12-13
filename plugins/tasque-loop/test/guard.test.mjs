@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DELETE_TOOL } from "../scripts/lib/discard.mjs";
-import { decide, decideHook, defaultIsIgnored, IMPLEMENTER } from "../scripts/lib/guard.mjs";
+import { loadConfig } from "../scripts/lib/config.mjs";
+import { decide, decideHook, defaultIsIgnored, defaultReadOutside, IMPLEMENTER } from "../scripts/lib/guard.mjs";
 import { toProjectRelative } from "../scripts/lib/paths.mjs";
 import { approvePlan } from "../scripts/lib/run.mjs";
 import { approvableProject, decidedPlan } from "./helpers.mjs";
@@ -25,12 +26,16 @@ const call = (tool_name, tool_input, extra = {}) => ({
   ...extra,
 });
 const write = (file, extra = {}) => call("Write", { file_path: file, content: "x" }, extra);
-const run = (input, { loadTask = task, others = [], active = true, isIgnored = () => false, dir = projectDir } = {}) => {
+const run = (
+  input,
+  { loadTask = task, others = [], amendments = [], readRoots = [], active = true, isIgnored = () => false, dir = projectDir } = {},
+) => {
   const loadContext = () => {
     const t = loadTask();
-    return { task: t, tasks: [t, ...others] };
+    return { task: t, tasks: [t, ...others], amendments };
   };
-  return decide(input, { projectDir: dir, pluginRoot, loadContext, runActive: () => active, isIgnored });
+  const readOutside = () => readRoots;
+  return decide(input, { projectDir: dir, pluginRoot, loadContext, runActive: () => active, isIgnored, readOutside });
 };
 const denied = (r) => r?.hookSpecificOutput?.permissionDecision === "deny";
 
@@ -70,6 +75,28 @@ test("スクラッチパッドは読み書き、プラグインのディレク�
   assert.ok(denied(run(write(join(pluginRoot, "skills", "x.md"), main))));
 });
 
+test("read_outside のディレクトリは、実行中でも読み取りだけ許す", () => {
+  const main = { agent_type: undefined };
+  const shared = join(projectDir, "..", "shared");
+  const opts = { readRoots: [shared] };
+  assert.equal(run(call("Read", { file_path: join(shared, "lib", "a.ts") }, main), opts), null);
+  assert.equal(run(call("Grep", { pattern: "x", path: shared }), opts), null);
+  assert.equal(run(call("Glob", { pattern: "../shared/**/*.ts" }, main), opts), null);
+  assert.ok(denied(run(write(join(shared, "lib", "a.ts"), main), opts)));
+  assert.ok(denied(run(write(join(shared, "lib", "a.ts")), opts)));
+  assert.ok(denied(run(call("Read", { file_path: join(projectDir, "..", "other", "a.ts") }, main), opts)));
+});
+
+test("read_outside は tasque.config.json から読み、形式が不正なら設定の読み込みで例外、ガードでは空に倒す", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tasque-read-outside-"));
+  const config = (value) => writeFileSync(join(dir, "tasque.config.json"), JSON.stringify({ read_outside: value }));
+  config(["../shared"]);
+  assert.deepEqual(defaultReadOutside(dir), [join(dir, "..", "shared")]);
+  config("../shared");
+  assert.throws(() => loadConfig(dir), /read_outside/);
+  assert.deepEqual(defaultReadOutside(dir), []);
+});
+
 test("allow の内でも外でも、プロジェクト内の書き込みは通す（絶対パス・相対パス）", () => {
   assert.equal(run(write(join(projectDir, "src", "config", "load.ts"))), null);
   assert.equal(run(write("src/config/load.ts")), null);
@@ -106,6 +133,23 @@ test("大文字小文字を変えても受け入れテストと保護パスは�
   assert.ok(denied(run(write(join(projectDir, ".Tasque", "current")), { loadTask: wide })));
   assert.ok(denied(run(write(join(projectDir, ".GIT", "config")), { loadTask: wide })));
   assert.ok(denied(run(write(join(projectDir, "Tasque.Config.json")), { loadTask: wide })));
+});
+
+test("追補で許した deny のファイルとテストは、そのタスクのその名前に限って書ける", () => {
+  const amendments = [
+    { task: "T1", kind: "edit_denied", path: "src/config/generated/a.ts" },
+    { task: "T1", kind: "edit_test", path: "test/config.test.ts" },
+    { task: "T2", kind: "edit_denied", path: "src/config/generated/b.ts" },
+  ];
+  const opts = { amendments };
+  assert.equal(run(write(join(projectDir, "src", "config", "generated", "a.ts")), opts), null);
+  assert.equal(run(write(join(projectDir, "test", "config.test.ts")), opts), null);
+  assert.ok(denied(run(write(join(projectDir, "src", "config", "generated", "b.ts")), opts)));
+  assert.ok(denied(run(write(join(projectDir, "src", "config", "generated", "c.ts")), opts)));
+  assert.ok(denied(run(write(join(projectDir, "SRC", "Config", "Generated", "A.ts")), opts)));
+  assert.ok(denied(run(write(join(projectDir, "Test", "Config.Test.ts")), opts)));
+  const swapped = [{ task: "T1", kind: "edit_denied", path: "test/config.test.ts" }];
+  assert.ok(denied(run(write(join(projectDir, "test", "config.test.ts")), { amendments: swapped })));
 });
 
 test("大文字小文字を変えても deny はすり抜けられない", () => {

@@ -2,7 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { approvePlan, baselinePath } from "../scripts/lib/run.mjs";
+import {
+  appendAmendment,
+  appendEscalation,
+  approvePlan,
+  baselinePath,
+  recordAnswer,
+  runPaths,
+} from "../scripts/lib/run.mjs";
 import {
   formatRed,
   verifyBaseline,
@@ -422,20 +429,47 @@ test("post: 普通の名前なら portable_names は通る", async () => {
 
 const OLD = "line\n".repeat(200);
 
-test("delete: pre が契約のファイルを消し、post は削除を上限に数えずに記録する", async () => {
-  const t = task("T1", { delete: ["src/old.txt"] });
-  const { dir, put } = await setup({ tasks: [t], files: { "src/old.txt": OLD } });
-  const pre = await verifyPre(dir, RUN, "T1");
-  assert.deepEqual(failed(pre), []);
-  assert.deepEqual(pre.deleted, ["src/old.txt"]);
-  assert.equal(existsSync(join(dir, "src", "old.txt")), false);
+test("delete: pre は消さず、post が受け入れコマンドの前に消して、削除を差分の量に数えずに記録する", async () => {
+  const t = task("T1", {
+    delete: ["src/old.txt"],
+    acceptance: [{ cmd: 'node -e "process.exit(require(\'fs\').existsSync(\'src/old.txt\') ? 1 : 0)"', why: "消えている" }],
+  });
+  const { dir, put, git } = await setup({ tasks: [t], files: { "src/old.txt": OLD } });
+  assert.deepEqual(failed(await verifyPre(dir, RUN, "T1")), []);
+  assert.ok(existsSync(join(dir, "src", "old.txt")));
 
   put("src/impl.txt", "ok\n");
   const post = await verifyPost(dir, RUN, "T1");
   assert.deepEqual(failed(post), []);
+  assert.equal(existsSync(join(dir, "src", "old.txt")), false);
   assert.equal(post.diff.lines, 1);
   assert.equal(post.diff.files, 1);
   assert.deepEqual(post.diff.deleted, ["src/old.txt"]);
+  assert.ok(post.diff.changed.includes("src/old.txt"));
+  assert.match(git("status", "--porcelain", "--", "src/old.txt"), /^D /);
+
+  assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), []);
+});
+
+test("delete: 消す予定のファイルを implementer が編集していても、post は宣言どおりに消す", async () => {
+  const t = task("T1", { delete: ["src/old.txt"] });
+  const { dir, put } = await setup({ tasks: [t], files: { "src/old.txt": OLD } });
+  await verifyPre(dir, RUN, "T1");
+  put("src/old.txt", "edited\n");
+  put("src/impl.txt", "ok\n");
+  assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), []);
+  assert.equal(existsSync(join(dir, "src", "old.txt")), false);
+});
+
+test("delete: 大文字小文字だけ違う名前の新しいファイルは、作り直しに数えない", async () => {
+  const t = task("T1", { delete: ["src/Old.txt"] });
+  const { dir, put } = await setup({ tasks: [t], files: { "src/Old.txt": OLD } });
+  await verifyPre(dir, RUN, "T1");
+  put("src/impl.txt", "ok\n");
+  assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), []);
+  put("src/old.txt", "renamed\n");
+  const post = await verifyPost(dir, RUN, "T1");
+  assert.deepEqual(failed(post), []);
   assert.ok(post.diff.changed.includes("src/old.txt"));
 });
 
@@ -460,12 +494,13 @@ test("delete: 宣言のない削除は allow に一致していても scope で�
   assert.deepEqual(post.diff.deleted, []);
 });
 
-test("delete: 消したファイルを作り直すと delete_done で落とす", async () => {
+test("delete: post が消したファイルを作り直すと delete_done で落とす", async () => {
   const t = task("T1", { delete: ["src/old.txt"] });
   const { dir, put } = await setup({ tasks: [t], files: { "src/old.txt": OLD } });
   await verifyPre(dir, RUN, "T1");
-  put("src/old.txt", OLD);
   put("src/impl.txt", "ok\n");
+  assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), []);
+  put("src/old.txt", OLD);
   assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), ["delete_done"]);
 });
 
@@ -477,6 +512,7 @@ test("delete: pr は契約どおりの削除を差分の量に数えず、宣言
   });
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
+  await verifyPost(dir, RUN, "T1");
   git("add", "--", "src/impl.txt");
   git("commit", "-q", "-m", "feat: T1");
   const pr = await verifyPr(dir, RUN);
@@ -487,6 +523,59 @@ test("delete: pr は契約どおりの削除を差分の量に数えず、宣言
   git("rm", "-q", "src/keep.txt");
   git("commit", "-q", "-m", "宣言のない削除");
   assert.ok(failed(await verifyPr(dir, RUN)).includes("scope"));
+});
+
+/**
+ * T1 にエスカレーションを1件立てて回答し、その回答で例外を追補する。
+ */
+function amend(dir, kind, path) {
+  appendEscalation(dir, RUN, { task: "T1", q: `${path} を変えたい` });
+  recordAnswer(dir, RUN, { task: "T1", answer: "いいよ" });
+  const escalation = JSON.parse(readFileSync(runPaths(dir, RUN).escalations, "utf8")).length;
+  return appendAmendment(dir, RUN, { task: "T1", kind, path, escalation });
+}
+
+test("追補 delete: 人間が許した削除は post が消し、post・pr で宣言どおりの削除として扱う", async () => {
+  const { dir, put, git } = await setup({ files: { "src/old.txt": OLD } });
+  await verifyPre(dir, RUN, "T1");
+  put("src/impl.txt", "ok\n");
+  amend(dir, "delete", "src/old.txt");
+  const post = await verifyPost(dir, RUN, "T1");
+  assert.deepEqual(failed(post), []);
+  assert.equal(existsSync(join(dir, "src", "old.txt")), false);
+  assert.deepEqual(post.diff.deleted, ["src/old.txt"]);
+  assert.deepEqual(post.amendments.map((a) => a.path), ["src/old.txt"]);
+
+  git("add", "--", "src/impl.txt");
+  git("commit", "-q", "-m", "feat: T1");
+  const pr = await verifyPr(dir, RUN);
+  assert.deepEqual(failed(pr), []);
+  assert.deepEqual(pr.diff.deleted, ["src/old.txt"]);
+});
+
+test("追補 edit_denied: 人間が許した deny のファイルだけ、post の scope で落とさない", async () => {
+  const { dir, put } = await setup({ tasks: [task("T1", { deny: ["src/locked/**"] })] });
+  await verifyPre(dir, RUN, "T1");
+  put("src/impl.txt", "ok\n");
+  put("src/locked/a.txt", "a\n");
+  put("src/locked/b.txt", "b\n");
+  amend(dir, "edit_denied", "src/locked/a.txt");
+  const post = await verifyPost(dir, RUN, "T1");
+  assert.deepEqual(failed(post), ["scope"]);
+  assert.match(post.checks.find((c) => c.name === "scope").detail, /^範囲外: src\/locked\/b\.txt$/);
+});
+
+test("追補 edit_test: 人間が許したテストの編集は post の tests_unchanged と pr の tests_intact で落とさない", async () => {
+  const { dir, put, git } = await setup();
+  await verifyPre(dir, RUN, "T1");
+  put("src/impl.txt", "ok\n");
+  put("test/check.mjs", `${CHECK}// fixed\n`);
+  assert.ok(failed(await verifyPost(dir, RUN, "T1")).includes("tests_unchanged"));
+  amend(dir, "edit_test", "test/check.mjs");
+  assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")), []);
+  git("add", "--", "src/impl.txt", "test/check.mjs");
+  git("commit", "-q", "-m", "feat: T1");
+  assert.deepEqual(failed(await verifyPr(dir, RUN)), []);
 });
 
 test("テストのないタスク: 契約・Red 確認・承認・pre・post・pr がテストのコミットなしで通る", async () => {

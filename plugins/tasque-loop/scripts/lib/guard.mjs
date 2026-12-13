@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONTROL_PATHS, HIDING_FILES, isDenied, isProtectedPath, matchesAny, testOwner } from "./contract.mjs";
+import { loadConfig, readOutsideRoots } from "./config.mjs";
+import { CONTROL_PATHS, HIDING_FILES, amendedPaths, isDenied, isProtectedPath, matchesAny, testOwner } from "./contract.mjs";
 import { DELETE_TOOL } from "./discard.mjs";
 import { isIgnored, resolveProjectDir } from "./git.mjs";
 import {
@@ -13,7 +14,7 @@ import {
   toProjectRelative,
 } from "./paths.mjs";
 import { PLANNER } from "./plan-check.mjs";
-import { loadApproved } from "./run.mjs";
+import { loadAmendments, loadApproved } from "./run.mjs";
 
 export const IMPLEMENTER = "tasque-loop:implementer";
 const AGENT_PREFIX = "tasque-loop:";
@@ -36,9 +37,11 @@ const PLANNER_ALLOW = [".tasque/plan.draft.json"];
 /**
  * PreToolUse の入力から判定を返す。null は「判定なし」（通常の権限フローに任せる）。
  * 1. 削除ツールは planner と implementer 以外には使わせない
- * 2. tasque-loop の実行中（.tasque/current がある）か tasque-loop のエージェントなら、プロジェクト外へのファイル操作を拒否する
+ * 2. tasque-loop の実行中（.tasque/current がある）か tasque-loop のエージェントなら、プロジェクト外へのファイル操作を拒否する。
+ *    ただし tasque.config.json の read_outside に挙げたディレクトリは読み取りだけ許す
  * 3. planner の書き込みと削除は、保護パス（.tasque の制御ファイル・.git・.claude・CLAUDE.md）を拒否する
  * 4. implementer なら、さらに実行中タスクの deny に一致するパス、ラン内のどのタスクのテスト、git が無視するパスへの書き込みと削除を拒否する。
+ *    deny とテストは、人間が契約の追補で許したパス（書かれた名前との完全一致）に限って通す。
  *    allow は想定範囲の目安なので、ここでは止めない。allow の外の変更は post が記録し、レビューと PR で人間に見せる
  * 削除ツールは、判定を通れば許可（allow）を返す。ヘッドレスでは許可がないと権限の確認で拒否されるため。
  * 消せるのが未追跡のファイルだけであることは、MCP サーバーの側で確かめる。
@@ -52,6 +55,7 @@ export function decide(
     loadContext = defaultLoadContext,
     runActive = defaultRunActive,
     isIgnored = defaultIsIgnored,
+    readOutside = defaultReadOutside,
   },
 ) {
   const tool = input.tool_name;
@@ -63,7 +67,8 @@ export function decide(
   if (!isTasqueAgent && !runActive(projectDir)) return null;
 
   const base = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : projectDir;
-  const outside = outsidePaths(input, projectDir, pluginRoot, base);
+  const readRoots = READ_TOOLS.includes(tool) ? [pluginRoot, ...readOutside(projectDir)] : [];
+  const outside = outsidePaths(input, projectDir, readRoots, base);
   if (outside.length > 0) return deny(`${outside.join(", ")} はプロジェクトの外。tasque-loop の実行中はアクセスできない`);
 
   if (input.agent_type === PLANNER) {
@@ -89,11 +94,13 @@ export function decide(
 
   let task;
   let tasks;
+  let amendments;
   try {
-    ({ task, tasks } = loadContext(projectDir));
+    ({ task, tasks, amendments = [] } = loadContext(projectDir));
   } catch (e) {
     return deny(`実行中のタスク契約を読めない: ${e.message}`);
   }
+  const opened = (kind) => amendedPaths(amendments, task.id, kind).includes(rel);
 
   const lower = toNfcLowerPath(rel);
   if (
@@ -104,11 +111,15 @@ export function decide(
     return deny(`${rel} は implementer が書き換えてはいけない`);
   }
   const owner = testOwner(rel, tasks);
-  if (owner) {
-    return deny(`${rel} は ${owner.id} の受け入れテスト。テストが誤っていると思うなら、編集せずに止まって理由を報告する`);
+  if (owner && !opened("edit_test")) {
+    return deny(
+      `${rel} は ${owner.id} の受け入れテスト。テストが誤っていると思うなら、編集せずに止まって理由を報告する（人間が許せば編集できるようになる）`,
+    );
   }
-  if (isDenied(rel, task)) {
-    return deny(`${rel} は ${task.id} の deny（${task.deny.join(", ")}）に一致する。必要なら編集せずに止まって理由を報告する`);
+  if (!owner && isDenied(rel, task) && !opened("edit_denied")) {
+    return deny(
+      `${rel} は ${task.id} の deny（${task.deny.join(", ")}）に一致する。必要なら編集せずに止まって理由を報告する（人間が許せば編集できるようになる）`,
+    );
   }
 
   let ignored;
@@ -176,10 +187,10 @@ function aliasError(raw, component) {
 
 /**
  * ツール入力に含まれるパスのうち、プロジェクト外を指すものを返す。
- * セッションのスクラッチパッドは読み書きとも、プラグイン自身のディレクトリは読み取りだけ許す。
+ * セッションのスクラッチパッドは読み書きとも、readRoots（読み取りのツールのときだけ渡す。プラグイン自身と read_outside）は許す。
  * Bash のコマンド文字列は解析しない（サンドボックスで守る）。
  */
-function outsidePaths(input, projectDir, pluginRoot, base) {
+function outsidePaths(input, projectDir, readRoots, base) {
   const ti = input.tool_input ?? {};
   const isPath = (p) => typeof p === "string" && p !== "";
   // Glob の相対パターンは、path があればそこから解決される
@@ -197,8 +208,7 @@ function outsidePaths(input, projectDir, pluginRoot, base) {
   }[input.tool_name];
   if (!candidates) return [];
 
-  const readOnly = READ_TOOLS.includes(input.tool_name);
-  const allowedRoots = [input.scratchpad_dir, readOnly ? pluginRoot : undefined].filter(Boolean);
+  const allowedRoots = [input.scratchpad_dir, ...readRoots].filter(Boolean);
   return candidates
     .filter(([p]) => isPath(p))
     .filter(([p, from]) => !isInside(projectDir, p, { allowRoot: true, base: from }))
@@ -208,14 +218,25 @@ function outsidePaths(input, projectDir, pluginRoot, base) {
 
 
 /**
- * .tasque/current が指す承認済みタスクと、同じランの全タスク（テストの保護に使う）を返す。
+ * .tasque/current が指す承認済みタスクと、同じランの全タスク（テストの保護に使う）と、ランの追補を返す。
  */
 export function defaultLoadContext(projectDir) {
   const { run, task } = JSON.parse(readFileSync(join(projectDir, ".tasque", "current"), "utf8"));
   const { tasks } = loadApproved(projectDir, run);
   const found = tasks.find((t) => t.id === task);
   if (!found) throw new Error(`run ${run} にタスク ${task} はない`);
-  return { task: found, tasks };
+  return { task: found, tasks, amendments: loadAmendments(projectDir, run) };
+}
+
+/**
+ * tasque.config.json の read_outside を絶対パスにして返す。設定が読めなければ空（読み取りを広げない側に倒す）。
+ */
+export function defaultReadOutside(projectDir) {
+  try {
+    return readOutsideRoots(loadConfig(projectDir), projectDir);
+  } catch {
+    return [];
+  }
 }
 
 function defaultRunActive(projectDir) {
