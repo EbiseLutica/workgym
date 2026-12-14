@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isSameDir } from "../scripts/lib/paths.mjs";
 import { startRun } from "../scripts/lib/start.mjs";
 import { makeRepo } from "./helpers.mjs";
 
@@ -90,7 +91,7 @@ test("プロジェクトディレクトリはフックや CLI と同じく決め
   const mono = setup({ sub: "pkg" });
   const s = await startRun(mono.wt, opts({ base: "main", envProjectDir: mono.dir }));
   assert.equal(s.ok, true, s.ask.join("\n"));
-  assert.equal(s.project_dir.replaceAll("\\", "/"), mono.project.replaceAll("\\", "/"));
+  assert.ok(isSameDir(s.project_dir, mono.project), `${s.project_dir} と ${mono.project}`);
 
   const root = await startRun(mono.project, opts({ base: "main", envProjectDir: mono.root }));
   assert.match(root.ask.join("\n"), /tasque\.config\.json がない/);
