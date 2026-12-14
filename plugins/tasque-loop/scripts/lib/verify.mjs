@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runCommand } from "./command.mjs";
 import { CONFIG_FILE, loadConfig, testCommand } from "./config.mjs";
@@ -119,12 +120,14 @@ export function statusMark(r) {
  * 通れば HEAD をこのタスクの基点として記録する。delete のファイルはここでは消さず、post が消す
  * （implementer が消す前の中身を読んで、改名・移動できるように）。
  * 基点の記録がすでにあるタスクには使えない（基点を動かさないため）。
+ * pre を通過済みでないことを確かめてから、.tasque/current をこのタスクにする（検査に落ちても戻さない）。ガードはこれを見て、このタスクの契約（deny とテスト）で implementer を止める。
  */
 export async function verifyPre(projectDir, run, taskId) {
   const { plan, task } = load(projectDir, run, taskId);
   if (existsSync(statePath(projectDir, run, taskId))) {
     throw new Error(`${taskId} は pre の検査を通過済み。基点は記録し直さない`);
   }
+  writeFileSync(currentPath(projectDir), JSON.stringify({ run, task: taskId }) + "\n");
   const layout = repoLayout(projectDir);
   const warnings = configWarnings(projectDir);
   const checks = [];
@@ -221,6 +224,7 @@ export async function verifyPost(projectDir, run, taskId) {
     deleted: declared,
     outside_allow: outsideAllow,
     ...(moved ? { before_commands: before } : {}),
+    fingerprint: workFingerprint(projectDir, changed),
   };
   result.amendments = amendments.filter((a) => a.task === taskId);
   appendPostHistory(projectDir, run, taskId, {
@@ -239,6 +243,8 @@ export async function verifyPost(projectDir, run, taskId) {
  *   （どのタスクの allow にも一致しない変更は落とさず、diff.outside_allow に記録する）
  * - テストファイルの中身が承認時のハッシュと一致する（人間が追補で編集を許したテストは除く）
  * - test_cmd があれば全体テストが通り、全タスクの受け入れコマンドが通る
+ * 通ったら .tasque/current を消す（全タスクが終わり、ガードがタスクの契約で止める段階は過ぎたため）。落ちたら残す（直すときにガードが効くように）。
+ * 合否とは別に、origin の基点がランの間に進んだコミット数を base_behind に残す（取り込みはしない）。
  */
 export async function verifyPr(projectDir, run) {
   const { plan, approval } = loadApproval(projectDir, run);
@@ -292,14 +298,46 @@ export async function verifyPr(projectDir, run) {
     checks,
     diff: { base, changed, ...size, deleted: declared, outside_allow: outsideAllow },
     amendments,
+    base_behind: baseBehind(projectDir, plan.base),
   };
+  if (result.ok) rmSync(currentPath(projectDir), { force: true });
   return save(projectDir, run, "pr", result);
+}
+
+/**
+ * origin の基点を fetch し、HEAD に含まれていないコミットの数を { count } で返す。追跡ブランチの設定に頼らず、取ってきたもの（FETCH_HEAD）と比べる。
+ * 認証のプロンプトで止まらないよう対話を切り、時間を区切る。
+ * origin がない・fetch できないなど、確かめられなければ { error }（PR 本文の「検証していないこと」に書くため）。
+ */
+function baseBehind(projectDir, base, { timeoutMs = 60_000 } = {}) {
+  const fetch = spawnSync("git", ["fetch", "-q", "origin", `refs/heads/${base}`], {
+    cwd: projectDir,
+    encoding: "utf8",
+    timeout: timeoutMs,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+    },
+  });
+  if (fetch.status !== 0) {
+    const why = fetch.error?.code === "ETIMEDOUT" ? `${timeoutMs / 1000} 秒で終わらなかった` : (fetch.error?.message ?? fetch.stderr).trim();
+    return { error: `git fetch origin ${base} に失敗した: ${why}` };
+  }
+  const r = spawnSync("git", ["rev-list", "--count", "HEAD..FETCH_HEAD"], { cwd: projectDir, encoding: "utf8" });
+  if (r.status !== 0) return { error: `origin の ${base} と比べられない: ${(r.error?.message ?? r.stderr).trim()}` };
+  return { count: Number(r.stdout.trim()) };
+}
+
+/** 実行中のタスク（ガードが使う契約）を示すファイル。 */
+function currentPath(projectDir) {
+  return join(projectDir, ".tasque", "current");
 }
 
 /**
  * 承認時に記録したハッシュと中身が一致しないテストファイル（存在しないものを含む）。
  */
-function testsTampered(projectDir, plan, approval) {
+export function testsTampered(projectDir, plan, approval) {
   const recorded = approval.tests ?? {};
   const all = plan.tasks.flatMap((t) => t.tests);
   return all.filter((t) => {
@@ -340,6 +378,27 @@ async function exec(projectDir, { cmd, cwd = "." }, config) {
  * 既定では作業ツリーまで（未追跡を含む）、committedOnly なら HEAD まで。
  * git はリポジトリのルートで実行し（diff.relative などの設定に左右されないように）、出力は -z（NUL 区切り）で受け取る。
  */
+/**
+ * 基点からの作業ツリーの変更（未追跡を含む）を、プロジェクトからの相対パスで返す。commit が post の後の変化を確かめるのに使う。
+ */
+export function changesSince(projectDir, base) {
+  return changedSince(repoLayout(projectDir), base);
+}
+
+/**
+ * 変更したファイルの今の中身をまとめたハッシュ。post の後に作業ツリーが変わっていないかを、コミットの前に確かめるのに使う。
+ * 消えたファイルは、中身の代わりに印を入れる。
+ */
+export function workFingerprint(projectDir, paths) {
+  const h = createHash("sha256");
+  for (const p of [...paths].sort()) {
+    const abs = join(projectDir, p);
+    h.update(p).update("\0");
+    h.update(existsSync(abs) ? readFileSync(abs) : "\0deleted").update("\0");
+  }
+  return h.digest("hex");
+}
+
 function changedSince(layout, base, { committedOnly = false } = {}) {
   const range = committedOnly ? [base, "HEAD"] : [base];
   const tracked = git(layout.top, ["diff", "--name-only", "--no-renames", "-z", ...range]).split("\0");

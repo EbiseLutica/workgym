@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "./command.mjs";
 import { isSamePath } from "./paths.mjs";
+import { loadUserConfig, userConfigPath } from "./user-config.mjs";
 
 /**
  * codex に代わりをさせられるエージェント。どれも読み取り専用。
@@ -67,6 +69,22 @@ function quote(s, platform) {
  * implementer が書き込めるプロジェクトではなく、プラグインのディレクトリから起動する。
  */
 export const CODEX_LAUNCH_DIR = fileURLToPath(new URL("../..", import.meta.url));
+
+/**
+ * ユーザー設定のレビュワーの設定（設定ファイルのパスつき）。codex モードなら、codex CLI がサインイン済みかも確かめる。
+ * 設定が不正、または codex が使えなければ例外（別のレビュワーには切り替えない）。
+ */
+export function reviewerSettings(env = process.env) {
+  const { reviewer } = loadUserConfig(env);
+  if (reviewer.mode === "codex") {
+    const r = spawnSync("codex login status", { cwd: CODEX_LAUNCH_DIR, shell: true, encoding: "utf8", windowsHide: true });
+    if (r.error || r.status !== 0) {
+      const detail = (r.error?.message || r.stderr || r.stdout || "").trim();
+      throw new Error(`reviewer.mode が codex だが、codex CLI が使えないかサインインしていない（codex login status: exit ${r.status}）\n${detail}`);
+    }
+  }
+  return { file: userConfigPath(env), ...reviewer };
+}
 
 /**
  * outFile の隣に残すプロンプトのパス（拡張子を .prompt.md に替えたもの）。
