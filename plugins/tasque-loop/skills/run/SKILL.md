@@ -44,8 +44,8 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
 セッションの cwd で `node $S/start.mjs` を実行する（`cd` しない）。プロジェクトディレクトリ・ワークツリー・基点・レビュワーの設定を確かめ、verify baseline まで済ませて、結果を JSON で出す。
 
 - exit 0: `project_dir` を `<P>`、`base` を契約の `base` の候補、`reviewer.mode` をレビュワーモードとして控える。`claude` ならレビューはサブエージェントで、`codex` なら下の「codex モードのレビュー」に従う。`base` は 3 の人間のレビューで確かめてもらう。標準エラーに warning（設定ファイルが git に無視されているなど）が出たら、人間に伝える
-- exit 1: `ask` の理由を人間に見せて止める。人間が基点を答えたら `--base <ブランチ>` を付けて実行し直す。プロジェクトがサブディレクトリにあると答えたら、そこに `cd` して実行し直す
-- exit 2: 標準エラーの内容を人間に見せて止める（codex が使えないときも、別のレビュワーに切り替えない）
+- exit 1: `ask` の理由を人間に見せて止める。人間が基点を答えたら `--base <ブランチ>` を付けて実行し直す。プロジェクトディレクトリがそこで正しいと答えたら `--project-confirmed` を付けて実行し直す。サブディレクトリにあると答えたら、そこに `cd` して実行し直す。codex が使えないときも、別のレビュワーに切り替えない
+- exit 2: 標準エラーの内容を人間に見せて止める
 
 ## 2. 契約と受け入れテスト
 
@@ -57,7 +57,7 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
    - `ok: false`（差し戻しの上限に達した）なら、`errors` を人間に見せて止める
    - `agent_id` が今回呼んだ planner の ID と違えば、検査のフックが動いていない（前回の結果が残っている）。人間に見せて止める
 3. `git status --porcelain` で、`tests` に挙げたファイルのほかに未コミットの変更がないかを確かめる。あれば（planner が補助ファイルを書いた、など）、そのままだと最初のタスクの pre が落ちるので、planner を呼び戻し（下の「planner を呼び戻すとき」）、`tests` へ含めるか `delete_file` ツールで消すよう指示する。人間のレビューでテストを外すよう言われたときも、外したファイルを planner に消させる。メインエージェントは代わりに消さない
-4. `node $S/verify.mjs --phase red` を実行する
+4. `cd "<P>" && node $S/verify.mjs --phase red` を実行する
 
 ### planner を呼び戻すとき
 
@@ -110,10 +110,10 @@ plan-reviewer の結果のうち、blocker・major・minor の指摘と `uncerta
   2 の手順2〜4が済んだら、もう一度この段階に戻る（plan-reviewer は起動し直さない）
 - **承認**: 契約のレビュー結果に blocker・major の指摘か `uncertain` の候補があれば、承認する前にそれらを報告のまま人間に見せ、直すか、このまま承認するかを聞く。返事は上と同じように `review-feedback.mjs` で記録する。直すと言われたら、上の「直してほしい点がある」と同じように進める（人間の返事と契約のレビュー結果を一緒に渡す）。このまま承認と言われたら、または minor 以下の指摘しかなければ、次に進む
 
-  `uncertain` の各項目に対する人間の答えを、その言葉のまま `.tasque/plan.draft.json` の `decision` に書く。答えのない項目があれば聞き直す。書いたら `node $S/approve.mjs .tasque/plan.draft.json` を実行する
+  `uncertain` の各項目に対する人間の答えを、その言葉のまま `.tasque/plan.draft.json` の `decision` に書く。答えのない項目があれば聞き直す。書いたら `cd "<P>" && node $S/approve.mjs .tasque/plan.draft.json` を実行する
   - 拒否されたら（検査や Red 確認の後に下書きやテストが変わった、など）、planner を呼び戻して検査を受け直させ、2 の手順2〜4をやり直す。検査結果を書き直すのは planner の終了時のフックだけなので、ファイルを読み直したり Red 確認だけをやり直したりしても通らない。人間がレビュー中にテストや下書きを自分で直していたなら、そのことを planner に伝え、直された内容を保つよう指示する
 
-承認できたら、`cd "<P>" && node $S/commit.mjs --run <run> --tests --prefix <接頭辞>` で受け入れテストをコミットする（契約の `tests` のパスだけをコミットし、どのタスクの `tests` も空ならコミットしない。台帳にも記録する）。接頭辞は、`git log --oneline -20` でこのリポジトリのコミットの書き方（`test:`、`test(scope):` など）を確かめて合わせる。決まった書き方がなければ `test:`。セッションの指示に帰属表記の指定があれば、1行ずつ `--trailer <行>` で渡す。4-6 のタスクのコミットも同じ。
+承認できたら、`cd "<P>" && node $S/commit.mjs --run <run> --tests --prefix <接頭辞>` で受け入れテストをコミットする（契約の `tests` のパスだけをコミットし、どのタスクの `tests` も空ならコミットしない。台帳にも記録する）。接頭辞は、`git log --oneline -20` でこのリポジトリのコミットの書き方（`test:`、`test(scope):` など）を確かめて合わせる。決まった書き方がなければ `test:`。リポジトリのコミットが日本語でなければ、`--prefix` の代わりに `--subject <件名>` で件名全体を渡す。セッションの指示に帰属表記の指定があれば、1行ずつ `--trailer <行>` で渡す。4-6 のタスクのコミットも同じ。
 
 ## サブエージェントの完了の確かめ方
 
@@ -143,7 +143,7 @@ implementer・reviewer・plan-reviewer は、API エラー（利用上限など�
 
 ### 4-1. 準備
 
-`node $S/verify.mjs --run <run> --task <id> --phase pre` を実行する。pre は `.tasque/current` をこのタスクにし、ガードがこのタスクの契約（`deny` とテスト）を使うようになる。落ちたら理由を人間に見せて止める。契約の `delete` に挙がったファイルは、ここでは消えない（4-3 の post が消す）
+`cd "<P>" && node $S/verify.mjs --run <run> --task <id> --phase pre` を実行する。pre は `.tasque/current` をこのタスクにし、ガードがこのタスクの契約（`deny` とテスト）を使うようになる。落ちたら理由を人間に見せて止める。契約の `delete` に挙がったファイルは、ここでは消えない（4-3 の post が消す）
 
 ### 4-2. 実装
 
@@ -170,7 +170,7 @@ implementer の報告の「結果」が `完了` なら次へ。`停止` なら�
 
 ### 4-3. 検査
 
-`node $S/verify.mjs --run <run> --task <id> --phase post` を実行する。post は最初に、契約の `delete` と削除の追補（4-5）に挙がったファイルのうち、まだ残っているものを `git rm` で消す（結果の `diff.deleted`）。自分で消したり戻したりしない。
+`cd "<P>" && node $S/verify.mjs --run <run> --task <id> --phase post` を実行する。post は最初に、契約の `delete` と削除の追補（4-5）に挙がったファイルのうち、まだ残っているものを `git rm` で消す（結果の `diff.deleted`）。自分で消したり戻したりしない。
 
 - 通れば 4-4 へ
 - exit 1 で落ちたら、落ちた check の名前・詳細・コマンド出力をそのまま implementer に渡して直させ、もう一度 post を実行する。直させるのは2回まで。3回目も落ちたら、結果を人間に見せて止める
@@ -191,8 +191,6 @@ reviewer に渡す資料（要件の原文、タスク契約、エスカレー�
 
 各 reviewer のプロンプトに書くもの: 資料のパス（全文を読むよう伝える）、`<P>` の絶対パス、担当の1観点（ほかの観点は別の reviewer が見るので越境しないこと）、ラウンド番号。要件が issue でコメントの補足があれば、参考の情報としてプロンプトに足す。
 
-テストで押さえていない振る舞いは、「テスト未カバー: 」で始まる minor として挙がる（正確性の reviewer は担当の差分全体について、どの観点の reviewer も自分が挙げた blocker / major の箇所について挙げる）。これは同じ箇所の blocker / major とまとめず、別の指摘として繰り越す（指摘を直しても、再発を検出するテストは増えないため）。
-
 3つとも終わったら、報告を集める。Write ツールで各報告の全文を手を加えずに `<P>/.tasque/tmp/review-<id>-<round>-<観点>.md` に書き（codex モードなら `--out` のファイルをそのまま使う）、次を実行する。
 
 ```
@@ -204,11 +202,11 @@ cd "<P>" && node $S/collect-review.mjs --run <run> --task <id> --round <1 か 2>
 一覧を見て、扱いを決める。既定では blocker / major が修正の対象（fix）、minor / nit が繰越（carryover、PR 本文に載る）になる。変えるのは次の2つだけ。
 
 - **却下**: 誤りだと判断した指摘。コードを読んで根拠を確かめてから却下する。要件や契約に明記されていることに反する指摘（「重いが要件どおり」など）は、人間に聞かずに、要件の該当箇所を理由に引いて却下する
-- **重複**: 同じ問題を指す指摘は、片方をもう片方にまとめる。ただし「テスト未カバー: 」の minor は、同じ箇所の blocker / major とまとめない（指摘を直しても、再発を検出するテストは増えないため）
+- **重複**: 同じ問題を指す指摘は、片方をもう片方にまとめる。重いほうを残す。まとめた指摘は、残した指摘の記録に入る。「テスト未カバー: 」の minor は、同じ箇所の blocker / major とまとめない（指摘を直しても、再発を検出するテストは増えないため）。どちらも違えばスクリプトが拒む
 
 テストで押さえていない振る舞いは、「テスト未カバー: 」で始まる minor として挙がる（正確性の reviewer は担当の差分全体について、どの観点の reviewer も自分が挙げた blocker / major の箇所について挙げる）。
 
-決めたら記録する。却下も重複もなければ、`cd "<P>" && node $S/record-review.mjs --run <run> --task <id> --round <1 か 2>` だけを実行する。あれば、Write ツールで `<P>/.tasque/tmp/decisions.json` に `{ "reject": [{ "no": <番号>, "reason": "<理由>" }], "duplicate": [{ "no": <まとめる番号>, "of": <残す番号> }] }` を書き、`--decisions-file .tasque/tmp/decisions.json` を付けて実行する。exit 1 なら理由に従って決定を直してやり直す。記録できないまま先へ進まない。ただし、そのラウンドが記録済みという理由なら、やり直さない。記録済みの内容と違うところがあれば、下の `amend-review.mjs` で追記する。
+決めたら記録する。却下も重複もなければ、`cd "<P>" && node $S/record-review.mjs --run <run> --task <id> --round <1 か 2>` だけを実行する。あれば、Write ツールで `<P>/.tasque/tmp/decisions.json` に `{ "reject": [{ "no": <番号>, "reason": "<理由>" }], "duplicate": [{ "no": <まとめる番号>, "of": <残す番号> }] }` を書き、`--decisions-file .tasque/tmp/decisions.json` を付けて実行する。集め直したときは、決定も今の一覧の番号で書き直す。exit 1 なら理由に従って決定を直してやり直す。記録できないまま先へ進まない。ただし、そのラウンドが記録済みという理由なら、やり直さない。記録済みの内容と違うところがあれば、下の `amend-review.mjs` で追記する。
 
 記録は書き換えられない。記録した後で扱いが変わったときは、Write ツールで `<P>/.tasque/tmp/amendments.json` に追記の配列を書き、`cd "<P>" && node $S/amend-review.mjs --run <run> --task <id> --amendments-file .tasque/tmp/amendments.json` を実行する。
 
@@ -262,13 +260,13 @@ git に無視されるファイルの変更は、追補の対象にしない。�
 
 ### 4-6. コミット
 
-`cd "<P>" && node $S/commit.mjs --run <run> --task <id> --prefix <接頭辞>` で、タスク1つを1コミットにする。最後に通った post の変更（post が `git rm` した削除を含む）だけがコミットされ、件名は「<接頭辞> <title>」、本文は `tasque <run> <id>` になる。台帳にも記録する。接頭辞は変更の種別に合わせる（`feat:`、`fix(scope):` など。書き方は 3 のテストのコミットと同じく、リポジトリに合わせる）。帰属表記も同じく `--trailer` で渡す。exit 2 なら標準エラーを人間に見せて止める。
+`cd "<P>" && node $S/commit.mjs --run <run> --task <id> --prefix <接頭辞>` で、タスク1つを1コミットにする。最後に通った post の変更（post が `git rm` した削除を含む）だけがコミットされ、件名は「<接頭辞> <title>」、本文は `tasque <run> <id>` になる。台帳にも記録する。接頭辞は変更の種別に合わせる（`feat:`、`fix(scope):` など。書き方は 3 のテストのコミットと同じく、リポジトリに合わせる）。帰属表記と `--subject` も同じ。exit 1 なら、post の後に作業ツリーが変わっている（レビューの修正の後に post を通していない、など）ので、post から通し直す。
 
 次のタスクへ（4-1 に戻る）。
 
 ## 5. PR
 
-1. `node $S/verify.mjs --run <run> --phase pr` を実行する。pr は `.tasque/current` を消し、台帳にも記録する。落ちたら結果を人間に見せて止める
+1. `cd "<P>" && node $S/verify.mjs --run <run> --phase pr` を実行する。pr は通ったら `.tasque/current` を消す。台帳にも記録する。落ちたら結果を人間に見せて止める
 2. 結果の `base_behind` を見る。`count` が 1 以上なら、ランの間に基点が進んでいる。そのコミット数を人間に知らせ、PR 本文の「検証していないこと」に、その分を取り込んだ状態では確かめていないと書いて先へ進む。`error` なら、確かめられなかったことを「検証していないこと」に書く。**このランでは基点を取り込まない（merge も rebase もしない）。** 取り込むと、承認時の基点からの差分に他人の変更が混ざり、verify pr の `scope`・`tests_intact` が落ちうる。取り込んだ状態の確認は、PR の CI かマージ時に任せる
 3. `git push -u origin HEAD` で push し、`gh pr create --base <base> --body-file <本文のパス>`（タイトルは `--title`）で PR を作る。`gh` や remote が使えなければ、コミットまでで止めてそう報告する。本文のうちレビュー欄を除いた部分を Write ツールで `<P>/.tasque/tmp/pr-draft.md` に書き、`cd "<P>" && node $S/render-pr-body.mjs --run <run> --body-file .tasque/tmp/pr-draft.md` を実行する。記録から作ったレビュー欄が末尾に足され、出来上がった本文のパスが標準出力に出る。そのパスを `--body-file` に渡す。レビューの記録が欠けていると exit 1 になるので、抜けたレビューや記録を済ませてからやり直す。レビュー欄を自分で書いて回避しない。対象リポジトリに PR テンプレートがあれば、pr-draft.md はそれに沿って書く。pr-draft.md に入れるもの:
    - 要件の要約（issue なら `Closes #<番号>`）

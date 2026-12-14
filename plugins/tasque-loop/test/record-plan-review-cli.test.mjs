@@ -24,7 +24,7 @@ async function drafted({ red = true } = {}) {
   const reportFile = join(repo.dir, ".tasque", "tmp", "plan-review.md");
   const record = (report) => {
     mkdirSync(join(repo.dir, ".tasque", "tmp"), { recursive: true });
-    writeFileSync(reportFile, report);
+    writeFileSync(reportFile, `${report}\n以上\n`);
     return run("--report-file", ".tasque/tmp/plan-review.md");
   };
   const file = join(repo.dir, ".tasque", "plan.draft.plan-review.json");
@@ -110,10 +110,10 @@ test("形を満たさない報告と、未読のある報告は、理由を出�
   assert.equal(existsSync(file), false);
 });
 
-test("Red 確認の結果がなければ記録しない", async () => {
+test("Red 確認の結果がなければ記録せず、状態の異常として exit 2", async () => {
   const { record, file } = await drafted({ red: false });
   const r = record("指摘なし");
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 2);
   assert.match(r.stderr, /Red 確認/);
   assert.equal(existsSync(file), false);
 });

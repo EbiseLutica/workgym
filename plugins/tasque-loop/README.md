@@ -28,9 +28,9 @@
 - `record-plan-review.mjs --report-file <パス>`: 契約の下書きへの plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュつき。ランに1回だけ）。報告の文章をそのまま渡すと、スクリプトが行を読んで記録する
 - `escalate.mjs` / `answer.mjs --answer-file <パス>`: implementer のエスカレーションと人間の回答
 - `amend-contract.mjs --run <run> --task <id> --kind <種類> --path <パス>`: 回答で人間が許した例外（契約の追補。下の「人間が許す例外」）
-- `collect-review.mjs --run <run> --task <id> --round <1|2> --report <観点>=<パス>...`: 記録ではなく、3観点の reviewer の報告を読んで、通し番号つきの指摘の一覧を `.tasque/tmp/` に書く。報告の形を満たさない・未読がある観点は、やり直すよう返す
-- `record-review.mjs --run <run> --task <id> --round <1|2> [--decisions-file <パス>]`: 集めた指摘に、却下と重複の決定を反映して記録する（ほかは blocker・major を修正、minor・nit を繰越にする）
-- `commit.mjs --run <run> (--tests | --task <id>) --prefix <接頭辞>`: 記録ではなく、受け入れテストか、post を通ったタスクの変更だけをコミットし、台帳にも記録する
+- `collect-review.mjs --run <run> --task <id> --round <1|2> --report <観点>=<パス>...`: 記録ではなく、3観点の reviewer の報告を読んで、通し番号つきの指摘の一覧を `.tasque/tmp/` に書く。報告の形を満たさない（終わりの「以上」の行がない、崩れた指摘の行がある、など）・未読がある観点は、やり直すよう返す
+- `record-review.mjs --run <run> --task <id> --round <1|2> [--decisions-file <パス>]`: 集めた指摘に、却下と重複の決定を反映して記録する（ほかは blocker・major を修正、minor・nit を繰越にする）。重複は重いほうに残し、まとめた指摘はその `duplicates` に残す
+- `commit.mjs --run <run> (--tests | --task <id>) --prefix <接頭辞>`: 記録ではなく、受け入れテスト（承認時の中身のまま）か、post を通ったタスクの変更（post の後に変わっていないもの）だけをコミットし、台帳にも記録する
 - `amend-review.mjs --run <run> --task <id> --amendments-file <パス>`: 記録済みのレビューへの、後からの却下と指摘の追加（`tasks/<id>.review-amendments.json`。元の記録は書き換えない）
 - `render-pr-body.mjs --run <run> --body-file <パス>`: 記録ではなく、PR 本文の後ろにレビュー欄（修正・却下・繰越）を記録から作って足す。全タスクの記録がそろっていなければ失敗する
 - `review-packet.mjs --run <run> --task <id> --round <1|2>`: 記録ではなく、reviewer に読ませる資料（契約・要件・post の結果・変更したファイルの一覧）を `.tasque/tmp/` に書く。既存のファイルの差分はファイルごとの `.diff` に分けて書き、資料にはパスだけを載せる
@@ -105,7 +105,7 @@
 | `reviewer.codex_models.heavy` | `"gpt-6.2-sol"` | codex モードで opus の枠（plan-reviewer、要件・正確性の reviewer）に使うモデル |
 | `reviewer.codex_models.light` | `"gpt-6-luna"` | codex モードで sonnet の枠（整合の reviewer）に使うモデル |
 
-codex モードでは、`codex-review.mjs` がエージェントの定義と依頼をつないだプロンプトを `codex exec --sandbox read-only --ephemeral` に渡し、最後の返答をファイルに書きます。run スキルは最初に `reviewer-config.mjs` で設定を読み、codex がサインインしていなければ止まります。codex が失敗したときに Claude のレビュワーへ切り替えることはしません。
+codex モードでは、`codex-review.mjs` がエージェントの定義と依頼をつないだプロンプトを `codex exec --sandbox read-only --ephemeral` に渡し、最後の返答をファイルに書きます。run スキルは最初に `start.mjs` で設定を読み、codex がサインインしていなければ止まります。codex が失敗したときに Claude のレビュワーへ切り替えることはしません。
 
 ## モノレポ
 

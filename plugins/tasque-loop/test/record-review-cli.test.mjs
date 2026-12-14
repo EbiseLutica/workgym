@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recordReview } from "../scripts/lib/review.mjs";
@@ -25,7 +25,7 @@ async function approved() {
   mkdirSync(tmp, { recursive: true });
   const collect = (task, round, reports) => {
     const args = Object.entries(reports).flatMap(([perspective, text]) => {
-      writeFileSync(join(tmp, `${perspective}.md`), text);
+      writeFileSync(join(tmp, `${perspective}.md`), `${text}\n以上\n`);
       return ["--report", `${perspective}=.tasque/tmp/${perspective}.md`];
     });
     return node(COLLECT, "--run", plan.run, "--task", task, "--round", String(round), ...args);
@@ -80,8 +80,46 @@ test("報告を集めて通し番号を付け、扱いの決定を反映して�
       ["整合", "nit", "carryover", undefined],
     ],
   );
+  assert.deepEqual(saved.findings[1].duplicates, [
+    { perspective: "整合", severity: "major", location: "src/a.ts:10", problem: "境界の扱いが既存と違う", fix: "<= にする" },
+  ]);
   assert.equal(existsSync(collectedFile("T1", 1)), false);
   assert.equal(existsSync(join(tmp, "decisions.json")), false);
+});
+
+test("重複: 重い指摘を軽い指摘にまとめたり、テスト未カバーをほかの指摘とまとめたりはできない", async () => {
+  const { collect, record, reviewFile } = await approved();
+  const reports = {
+    ...none,
+    正確性: ["blocker | a:1 | 落ちる | 直す", "nit | a:1 | 落ちうる | 直す", "minor | a:1 | テスト未カバー: 落ちる | テストを足す"].join("\n"),
+  };
+  assert.equal(collect("T1", 1, reports).status, 0);
+  for (const [decisions, pattern] of [
+    [{ duplicate: [{ no: 1, of: 2 }] }, /より軽い nit/],
+    [{ duplicate: [{ no: 3, of: 1 }] }, /テスト未カバー/],
+  ]) {
+    const r = record("T1", 1, decisions);
+    assert.equal(r.status, 1, JSON.stringify(decisions));
+    assert.match(r.stderr, pattern);
+  }
+  assert.equal(existsSync(reviewFile("T1", 1)), false);
+  assert.equal(record("T1", 1, { duplicate: [{ no: 2, of: 1 }] }).status, 0);
+});
+
+test("集め直したら、前の一覧の番号で書いた決定は使えない。集め直しに失敗したら前の一覧は残らない", async () => {
+  const { plan, node, collect, record, collectedFile, tmp } = await approved();
+  assert.equal(collect("T1", 1, { ...none, 正確性: "major | a:1 | p | f\nmajor | a:2 | q | f" }).status, 0);
+  writeFileSync(join(tmp, "decisions.json"), JSON.stringify({ reject: [{ no: 1, reason: "r" }] }));
+  const old = Date.now() / 1000 - 60;
+  utimesSync(join(tmp, "decisions.json"), old, old);
+  assert.equal(collect("T1", 1, { ...none, 正確性: "major | a:2 | q | f\nmajor | a:1 | p | f" }).status, 0);
+  const stale = node(RECORD, "--run", plan.run, "--task", "T1", "--round", "1", "--decisions-file", ".tasque/tmp/decisions.json");
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /一覧より古い/);
+
+  assert.equal(collect("T1", 1, { ...none, 正確性: "途中で" }).status, 1);
+  assert.equal(existsSync(collectedFile("T1", 1)), false);
+  assert.equal(record("T1", 1).status, 1);
 });
 
 test("指摘なしなら決定なしで空配列を記録でき、ラウンド2は別のファイルに書く", async () => {
@@ -149,6 +187,13 @@ test("記録するとき: 先に集めていなければ、または同じラウ
   assert.equal(again.status, 1);
   assert.match(again.stderr, /記録済み/);
   assert.equal(readFileSync(reviewFile("T1", 1), "utf8"), before);
+});
+
+test("承認済みのランがない・知らないオプションなど、入力の誤りでないものは exit 2", async () => {
+  const { plan, node, collect } = await approved();
+  const unknownTask = collect("T9", 1, none);
+  assert.equal(unknownTask.status, 2, unknownTask.stderr);
+  assert.equal(node(RECORD, "--run", plan.run, "--task", "T1", "--round", "1", "--bogus").status, 2);
 });
 
 test("引数が足りない、または --round が 1・2 以外なら使い方を出して exit 2", async () => {

@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { InputError } from "./errors.mjs";
 import { parseReviewerReport, ReportError } from "./report.mjs";
 import { loadApproved, taskFile } from "./run.mjs";
 
@@ -8,7 +9,8 @@ export const PERSPECTIVES = ["要件", "正確性", "整合"];
 export const SEVERITIES = ["blocker", "major", "minor", "nit"];
 export const DISPOSITIONS = ["fix", "rejected", "carryover"];
 
-const FINDING_KEYS = ["perspective", "severity", "location", "problem", "fix", "disposition", "reject_reason"];
+const FINDING_KEYS = ["perspective", "severity", "location", "problem", "fix", "disposition", "reject_reason", "duplicates"];
+const DUPLICATE_KEYS = ["perspective", "severity", "location", "problem", "fix"];
 const TEXT_KEYS = ["location", "problem", "fix"];
 
 /**
@@ -39,6 +41,20 @@ export function findingErrors(findings) {
     if (f.disposition === "rejected" && f.reject_reason === undefined) {
       errors.push(`${where}: disposition が rejected なら reject_reason が必要`);
     }
+    if (f.duplicates !== undefined) {
+      const ok =
+        Array.isArray(f.duplicates) &&
+        f.duplicates.every(
+          (d) =>
+            typeof d === "object" &&
+            d !== null &&
+            Object.keys(d).every((k) => DUPLICATE_KEYS.includes(k)) &&
+            PERSPECTIVES.includes(d.perspective) &&
+            SEVERITIES.includes(d.severity) &&
+            TEXT_KEYS.every((k) => isText(d[k])),
+        );
+      if (!ok) errors.push(`${where}: duplicates は、まとめた指摘（${DUPLICATE_KEYS.join("・")}）の配列にする`);
+    }
   });
   return errors;
 }
@@ -58,7 +74,7 @@ export function recordReview(projectDir, run, { task, round, findings }, { now =
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
   const file = taskFile(projectDir, run, task, `.review-${round}.json`);
-  if (existsSync(file)) throw new Error(`タスク ${task} のラウンド ${round} のレビューは記録済み`);
+  if (existsSync(file)) throw new InputError(`タスク ${task} のラウンド ${round} のレビューは記録済み`);
   if (round === 2 && !existsSync(taskFile(projectDir, run, task, ".review-1.json"))) {
     throw new Error(`タスク ${task} のラウンド 1 の記録がない`);
   }
@@ -80,9 +96,11 @@ export function collectReview(projectDir, run, { task, round, reports }) {
   const plan = loadApproved(projectDir, run);
   if (!plan.tasks.some((t) => t.id === task)) throw new Error(`run ${run} にタスク ${task} はない`);
   const unknown = Object.keys(reports).filter((p) => !PERSPECTIVES.includes(p));
-  if (unknown.length > 0) throw new Error(`観点は ${PERSPECTIVES.join("・")}: ${unknown.join(", ")}`);
+  if (unknown.length > 0) throw new InputError(`観点は ${PERSPECTIVES.join("・")}: ${unknown.join(", ")}`);
   const missing = PERSPECTIVES.filter((p) => !(p in reports));
-  if (missing.length > 0) throw new Error(`報告が揃っていない: ${missing.join("・")}`);
+  if (missing.length > 0) throw new InputError(`報告が揃っていない: ${missing.join("・")}`);
+  const file = collectedFile(projectDir, task, round);
+  rmSync(file, { force: true });
 
   const findings = [];
   const ignored = [];
@@ -101,10 +119,9 @@ export function collectReview(projectDir, run, { task, round, reports }) {
       errors.push(`${perspective}: 報告の形を満たさない。やり直させる: ${e.message.replaceAll("\n", " / ")}`);
     }
   }
-  if (errors.length > 0) throw new Error(errors.join("\n"));
+  if (errors.length > 0) throw new ReportError(errors.join("\n"));
 
   const collected = { run, task, round, findings };
-  const file = collectedFile(projectDir, task, round);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(collected, null, 2) + "\n");
   return { ...collected, ignored };
@@ -123,14 +140,16 @@ const DECISION_KEYS = ["reject", "duplicate"];
  * 集めた指摘に扱いを付けて、recordReview に渡す指摘の配列にする。
  * decisions は { reject: [{ no, reason }], duplicate: [{ no, of }] }（どちらも省略可）。
  * - reject の指摘は rejected にし、reason を reject_reason にする
- * - duplicate の指摘は、同じ問題を指す of の指摘にまとめ、記録から外す
+ * - duplicate の指摘は、同じ問題を指す of の指摘にまとめる。まとめた指摘は、まとめ先の duplicates に残す
  * - それ以外は、blocker・major を fix、minor・nit を carryover にする
- * 番号の誤り（ない番号、同じ番号を2回、まとめた先がまとめられる側、など）は例外。
+ * 決定の誤りは InputError。番号の誤り（ない番号、同じ番号を2回、まとめた先もまとめられる側）のほか、
+ * 重い指摘を軽い指摘にまとめること（重大度を理由なく下げられるため）と、「テスト未カバー: 」の指摘と
+ * そうでない指摘をまとめること（直しても再発を検出するテストは増えないため）も誤りとする。
  */
 export function decideFindings(collected, decisions = {}) {
   const errors = [];
   if (typeof decisions !== "object" || decisions === null || Array.isArray(decisions)) {
-    throw new Error("扱いの決定は { reject, duplicate } のオブジェクトにする");
+    throw new InputError("扱いの決定は { reject, duplicate } のオブジェクトにする");
   }
   for (const key of Object.keys(decisions)) {
     if (!DECISION_KEYS.includes(key)) errors.push(`キー ${key} は使えない`);
@@ -139,12 +158,12 @@ export function decideFindings(collected, decisions = {}) {
   const duplicate = decisions.duplicate ?? [];
   if (!Array.isArray(reject)) errors.push("reject は配列にする");
   if (!Array.isArray(duplicate)) errors.push("duplicate は配列にする");
-  if (errors.length > 0) throw new Error(errors.join("\n"));
+  if (errors.length > 0) throw new InputError(errors.join("\n"));
 
-  const nos = collected.findings.map((f) => f.no);
+  const byNo = new Map(collected.findings.map((f) => [f.no, f]));
   const seen = new Set();
   const useNo = (no, where) => {
-    if (!nos.includes(no)) errors.push(`${where}: no ${no} の指摘はない（1〜${nos.length}）`);
+    if (!byNo.has(no)) errors.push(`${where}: no ${no} の指摘はない（1〜${byNo.size}）`);
     else if (seen.has(no)) errors.push(`${where}: no ${no} を2回使っている`);
     seen.add(no);
   };
@@ -154,25 +173,45 @@ export function decideFindings(collected, decisions = {}) {
     if (!isText(d?.reason)) errors.push(`reject ${i + 1}: reason は空でない文字列にする`);
     reasons.set(d?.no, d?.reason);
   });
-  const merged = new Set();
+  const merged = new Map();
   duplicate.forEach((d, i) => {
-    useNo(d?.no, `duplicate ${i + 1}`);
-    if (!nos.includes(d?.of) || d?.of === d?.no) errors.push(`duplicate ${i + 1}: of は別の指摘の no にする`);
-    merged.add(d?.no);
+    const where = `duplicate ${i + 1}`;
+    useNo(d?.no, where);
+    if (!byNo.has(d?.of) || d?.of === d?.no) {
+      errors.push(`${where}: of は別の指摘の no にする`);
+      return;
+    }
+    merged.set(d.no, d.of);
+    const from = byNo.get(d.no);
+    const to = byNo.get(d.of);
+    if (!from) return;
+    if (SEVERITIES.indexOf(to.severity) > SEVERITIES.indexOf(from.severity)) {
+      errors.push(`${where}: ${from.severity} の no ${d.no} を、より軽い ${to.severity} の no ${d.of} にはまとめられない（重いほうを残す）`);
+    }
+    if (isUncovered(from) !== isUncovered(to)) {
+      errors.push(`${where}: 「テスト未カバー: 」の指摘は、そうでない指摘とまとめない`);
+    }
   });
   duplicate.forEach((d, i) => {
     if (merged.has(d?.of)) errors.push(`duplicate ${i + 1}: まとめ先の no ${d.of} も duplicate に挙がっている`);
   });
-  if (errors.length > 0) throw new Error(errors.join("\n"));
+  if (errors.length > 0) throw new InputError(errors.join("\n"));
 
   return collected.findings
     .filter((f) => !merged.has(f.no))
-    .map(({ no, ...f }) =>
-      reasons.has(no)
+    .map(({ no, ...f }) => {
+      const dups = [...merged].filter(([, of]) => of === no).map(([n]) => {
+        const { no: _, ...d } = byNo.get(n);
+        return d;
+      });
+      const decided = reasons.has(no)
         ? { ...f, disposition: "rejected", reject_reason: reasons.get(no) }
-        : { ...f, disposition: f.severity === "blocker" || f.severity === "major" ? "fix" : "carryover" },
-    );
+        : { ...f, disposition: f.severity === "blocker" || f.severity === "major" ? "fix" : "carryover" };
+      return dups.length > 0 ? { ...decided, duplicates: dups } : decided;
+    });
 }
+
+const isUncovered = (f) => f.problem.startsWith("テスト未カバー");
 
 /**
  * 記録済みのレビューへの追記を tasks/<id>.review-amendments.json に足す。元の記録は書き換えない。

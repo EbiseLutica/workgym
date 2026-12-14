@@ -72,21 +72,51 @@ test("task: post の changed から deleted を除いて add し、post が git 
   assert.deepEqual(files(git).sort(), ["A\tsrc/impl.txt", "D\tsrc/old.txt"]);
 });
 
-test("task: post が通っていない、post がない、余計なパスがステージにあれば何もコミットしない", async () => {
-  const { dir, git, put } = await approved();
+test("task: post がない、post の後に中身や一覧が変わった、削除のステージが外れたら何もコミットしない", async () => {
+  const { dir, git, put } = await approved([task("T1", { delete: ["src/old.txt"] })]);
   commitRun(dir, RUN, { tests: true, prefix: "test:" });
   assert.throws(() => commitRun(dir, RUN, { task: "T1", prefix: "feat:" }), /post の結果がない/);
 
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
-  await verifyPost(dir, RUN, "T1");
-  put("src/stray.txt", "x\n");
-  git("add", "--", "src/stray.txt");
+  assert.equal((await verifyPost(dir, RUN, "T1")).ok, true);
   const head = git("rev-parse", "HEAD").trim();
-  assert.throws(() => commitRun(dir, RUN, { task: "T1", prefix: "feat:" }), /ステージにある: src\/stray\.txt/);
+
+  put("src/impl.txt", "post の後に直した\n");
+  assert.throws(() => commitRun(dir, RUN, { task: "T1", prefix: "feat:" }), /post の後に作業ツリーが変わっている/);
+  put("src/impl.txt", "ok\n");
+  put("src/new.txt", "post の後に足した\n");
+  assert.throws(() => commitRun(dir, RUN, { task: "T1", prefix: "feat:" }), /post の後に作業ツリーが変わっている/);
+  git("clean", "-fq", "--", "src/new.txt");
+
+  git("restore", "--staged", "--", "src/old.txt");
+  assert.throws(() => commitRun(dir, RUN, { task: "T1", prefix: "feat:" }), /ステージにない: src\/old\.txt/);
   assert.equal(git("rev-parse", "HEAD").trim(), head);
   assert.throws(() => commitRun(dir, RUN, { task: "T9", prefix: "feat:" }), /タスク T9 はない/);
   assert.throws(() => commitRun(dir, RUN, { tests: true, prefix: " " }), /prefix/);
+});
+
+test("余計なパスがステージにあれば、プロジェクトの外でも、何もステージせずにコミットしない", async () => {
+  const repo = makeRepo({ sub: "pkg", files: { "src/old.txt": "old\n" } });
+  await verifyBaseline(repo.dir);
+  repo.put("test/T1.mjs", "// test\n");
+  approvePlan(repo.dir, { version: 1, run: RUN, summary: "s", request: "r", base: "main", tasks: [task("T1")] });
+  repo.putRoot("other/o.txt", "x\n");
+  repo.git("add", "--", ":/other/o.txt");
+  const head = repo.git("rev-parse", "HEAD").trim();
+  assert.throws(() => commitRun(repo.dir, RUN, { tests: true, prefix: "test:" }), /ステージにある: \.\.\/other\/o\.txt/);
+  assert.equal(repo.git("rev-parse", "HEAD").trim(), head);
+  assert.equal(repo.git("diff", "--cached", "--name-only", "--", "test").trim(), "");
+});
+
+test("tests: 承認後に変わったテストはコミットしない。--subject で件名を差し替えられる", async () => {
+  const { dir, git, put } = await approved();
+  put("test/T1.mjs", "// 書き換えた\n");
+  assert.throws(() => commitRun(dir, RUN, { tests: true, prefix: "test:" }), /承認後に変わったテストがある: test\/T1\.mjs/);
+  put("test/T1.mjs", "// test\n");
+  const r = commitRun(dir, RUN, { tests: true, subject: "test: add acceptance tests for r1" });
+  assert.equal(r.subject, "test: add acceptance tests for r1");
+  assert.equal(log(git), "test: add acceptance tests for r1");
 });
 
 test("CLI: コミットしたら台帳に記録し、台帳が使えなくても exit 0 で ledger に失敗を載せる。引数が足りなければ exit 2", async () => {

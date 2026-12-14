@@ -1,33 +1,39 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { checkWorktree } from "./check-worktree.mjs";
 import { reviewerSettings } from "./codex-review.mjs";
 import { CONFIG_FILE } from "./config.mjs";
-import { git } from "./git.mjs";
+import { resolveProjectDir } from "./git.mjs";
 import { verifyBaseline } from "./verify.mjs";
 
 const REOPEN = "ワークツリーありで開き直す（デスクトップアプリならワークツリーありでセッションを開始、CLI なら claude --worktree）";
 
 /**
  * ランを始める前の確かめをまとめて行う。cwd はセッションの cwd（ワークツリーのルートか、その中のプロジェクト）。
- * 1. プロジェクトディレクトリ: ワークツリーのルートにリポジトリ内の位置をつなげたもの。位置が空で、ルートに tasque.config.json がなければ聞く
+ * 1. プロジェクトディレクトリ: フックやほかの CLI と同じく resolveProjectDir で決める（envProjectDir は CLAUDE_PROJECT_DIR）。
+ *    そこに tasque.config.json がなければ、プロジェクトの場所を聞く（projectConfirmed なら聞かない）
  * 2. ワークツリー: リンクされたワークツリーで、.tasque/current がなく、未コミットの変更がないこと
  * 3. 基点: base（なければ origin/HEAD の指すブランチ）を origin、なければローカルのブランチで引き、HEAD がその子孫であること
- * 4. レビュワーの設定（codex モードならサインイン済みか）
- * 5. 基点の記録と全体テスト（verify baseline）。それまでに聞くことがあれば走らせない
- * 返り値の ask が空でなければ、人間に聞くか止まる理由。設定の誤りや git のエラーは例外。
+ * 4. レビュワーの設定（codex モードならサインイン済みか）。設定の誤りやサインインしていないことも ask に入れる
+ * 5. 基点の記録と全体テスト（verify baseline）
+ * 4 と 5 は、それまでに聞くことがあれば行わない。
+ * 返り値の ask が空でなければ、人間に聞くか止まる理由。git のエラーは例外。
  * baseOnly なら 3 だけを行う（人間が base を直したときの確かめ直し）。
  */
-export async function startRun(cwd, { base, baseOnly = false, reviewer = reviewerSettings, baseline = verifyBaseline } = {}) {
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]).trim();
-  const prefix = git(cwd, ["rev-parse", "--show-prefix"]).trim().replace(/\/$/, "");
-  const projectDir = resolve(top, prefix);
+export async function startRun(
+  cwd,
+  { envProjectDir, projectConfirmed = false, base, baseOnly = false, reviewer = reviewerSettings, baseline = verifyBaseline } = {},
+) {
+  const projectDir = resolveProjectDir({ cwd, envProjectDir });
   const result = { project_dir: projectDir, base: null, base_ref: null, ask: [], warnings: [] };
   const ask = (reason) => result.ask.push(reason);
 
-  if (!prefix && !existsSync(join(top, CONFIG_FILE))) {
-    ask(`ワークツリーのルートに ${CONFIG_FILE} がない。プロジェクトがサブディレクトリにあるなら、そのディレクトリを人間に確かめ、そこで実行し直す`);
+  if (!projectConfirmed && !existsSync(join(projectDir, CONFIG_FILE))) {
+    ask(
+      `プロジェクトディレクトリ ${projectDir} に ${CONFIG_FILE} がない。ここがプロジェクトで正しいかを人間に確かめ、正しければ --project-confirmed を付けて実行し直す。` +
+        "プロジェクトがサブディレクトリにあるなら、そのディレクトリに cd して実行し直す",
+    );
     return finish(result);
   }
 
@@ -38,8 +44,13 @@ export async function startRun(cwd, { base, baseOnly = false, reviewer = reviewe
   Object.assign(result, resolveBase(projectDir, base, ask));
   if (baseOnly) return finish(result);
 
-  result.reviewer = reviewer();
   if (result.ask.length > 0) return finish(result);
+  try {
+    result.reviewer = reviewer();
+  } catch (e) {
+    ask(`レビュワーの設定を使えない: ${e.message}`);
+    return finish(result);
+  }
 
   const b = await baseline(projectDir);
   result.baseline = b;
@@ -62,9 +73,12 @@ function resolveBase(projectDir, explicit, ask) {
     }
     base = m[1];
   }
-  const ref = [`refs/remotes/origin/${base}`, `refs/heads/${base}`].find(
-    (candidate) => spawnSync("git", ["rev-parse", "--verify", "--quiet", candidate], { cwd: projectDir }).status === 0,
-  );
+  const ref = [`refs/remotes/origin/${base}`, `refs/heads/${base}`].find((candidate) => {
+    const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", candidate], { cwd: projectDir, encoding: "utf8" });
+    if (r.status === 0) return true;
+    if (r.status === 1 && !r.error) return false;
+    throw new Error(`git rev-parse ${candidate} が失敗した: ${(r.error?.message ?? r.stderr).trim()}`);
+  });
   if (!ref) {
     ask(`基点 ${base} が origin にもローカルにもない。人間に聞く`);
     return { base };

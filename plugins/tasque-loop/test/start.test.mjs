@@ -78,15 +78,34 @@ test("リンクされたワークツリーでない・未コミットの変更�
   assert.match((await startRun(repo.wt, opts({ base: "main" }))).ask.join("\n"), /コミットされていない変更/);
 });
 
-test("ルートに tasque.config.json がなければプロジェクトを聞く。サブディレクトリからならそこをプロジェクトにする", async () => {
+test("プロジェクトに tasque.config.json がなければ聞く。人間が確かめたら --project-confirmed で進める", async () => {
   const noConfig = setup({ config: false });
   const r = await startRun(noConfig.wt, opts({ base: "main" }));
   assert.match(r.ask.join("\n"), /tasque\.config\.json がない/);
+  const confirmed = await startRun(noConfig.wt, opts({ base: "main", projectConfirmed: true }));
+  assert.equal(confirmed.ok, true, confirmed.ask.join("\n"));
+});
 
+test("プロジェクトディレクトリはフックや CLI と同じく決める: セッションを開いた場所のオフセットをワークツリーにも当てる", async () => {
   const mono = setup({ sub: "pkg" });
-  const s = await startRun(mono.project, opts({ base: "main" }));
+  const s = await startRun(mono.wt, opts({ base: "main", envProjectDir: mono.dir }));
   assert.equal(s.ok, true, s.ask.join("\n"));
   assert.equal(s.project_dir.replaceAll("\\", "/"), mono.project.replaceAll("\\", "/"));
+
+  const root = await startRun(mono.project, opts({ base: "main", envProjectDir: mono.root }));
+  assert.match(root.ask.join("\n"), /tasque\.config\.json がない/);
+});
+
+test("聞くことがあればレビュワーの確認をしない。レビュワーの設定が使えなければ聞く", async () => {
+  const { wt } = setup();
+  let called = false;
+  const r = await startRun(wt, opts({ base: "nope", reviewer: () => ((called = true), {}) }));
+  assert.equal(r.ok, false);
+  assert.equal(called, false);
+
+  const broken = await startRun(wt, opts({ base: "main", reviewer: () => { throw new Error("codex にサインインしていない"); } }));
+  assert.match(broken.ask.join("\n"), /レビュワーの設定を使えない: codex にサインインしていない/);
+  assert.equal(broken.baseline, undefined);
 });
 
 test("基点で全体テストが落ちれば聞く", async () => {

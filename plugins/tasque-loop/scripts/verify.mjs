@@ -3,7 +3,7 @@
 //   node verify.mjs --phase red                           承認前（下書きの受け入れコマンドが実装前に落ちるか）
 //   node verify.mjs --run <run> --task <id> --phase pre   実装前（.tasque/current をこのタスクにする。作業ツリーがクリーンでテストがコミット済みか。基点を記録）
 //   node verify.mjs --run <run> --task <id> --phase post  実装後（スコープ・テスト不変・diff 上限・受け入れ）
-//   node verify.mjs --run <run> --phase pr                PR 前（.tasque/current を消す。スコープ・テストの改ざん・サイズ・全体テスト・全タスクの受け入れ・基点の進み）
+//   node verify.mjs --run <run> --phase pr                PR 前（通ったら .tasque/current を消す。スコープ・テストの改ざん・サイズ・全体テスト・全タスクの受け入れ・基点の進み）
 // baseline は結果の JSON を標準出力と .tasque/baseline.json に出す。基点で全体テストが落ちれば exit 1（ランを始めない）。
 // red は人間が読むテキストを標準出力に出し、結果の JSON を .tasque/plan.draft.red.json に保存する。exit 0。
 // それ以外は結果の JSON を標準出力に出し、.tasque/runs/<run>/tasks/ にも保存する。すべて通れば exit 0、どれか落ちれば exit 1。

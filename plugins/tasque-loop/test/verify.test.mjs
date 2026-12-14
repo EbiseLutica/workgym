@@ -277,16 +277,23 @@ test("pr: コミット済みなら通り、未コミットの変更があれば�
   assert.deepEqual(failed(await verifyPr(dir, RUN)), ["clean_tree"]);
 });
 
-test("pre は .tasque/current をそのタスクにし、pr は消す。pr は origin の基点の進みを base_behind に残す", async () => {
+test("pre は .tasque/current をそのタスクにし、pr は通ったら消す。pr は origin の基点の進みを base_behind に残す", async () => {
   const { dir, git, put } = await setup();
   const current = join(dir, ".tasque", "current");
   await verifyPre(dir, RUN, "T1");
   assert.deepEqual(JSON.parse(readFileSync(current, "utf8")), { run: RUN, task: "T1" });
+  await assert.rejects(verifyPre(dir, RUN, "T1"), /通過済み/);
+  assert.deepEqual(JSON.parse(readFileSync(current, "utf8")), { run: RUN, task: "T1" });
+
+  const failing = await verifyPr(dir, RUN);
+  assert.equal(failing.ok, false);
+  assert.equal(existsSync(current), true);
 
   put("src/impl.txt", "ok\n");
   git("add", "--", "src/impl.txt");
   git("commit", "-q", "-m", "feat: T1");
   const noOrigin = await verifyPr(dir, RUN);
+  assert.equal(noOrigin.ok, true, JSON.stringify(failed(noOrigin)));
   assert.equal(existsSync(current), false);
   assert.match(noOrigin.base_behind.error, /fetch/);
 

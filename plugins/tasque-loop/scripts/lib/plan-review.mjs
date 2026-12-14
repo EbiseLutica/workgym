@@ -1,3 +1,4 @@
+import { InputError } from "./errors.mjs";
 import { writeFileSync } from "node:fs";
 import { RUN_ID } from "./contract.mjs";
 import { draftPaths, readJson } from "./plan-check.mjs";
@@ -62,9 +63,9 @@ export function recordPlanReview(projectDir, result, { now = new Date() } = {}) 
 
   const taskIds = Array.isArray(draft.tasks) ? draft.tasks.map((t) => t?.id).filter((id) => typeof id === "string") : [];
   const errors = planReviewErrors(result, taskIds);
-  if (errors.length > 0) throw new Error(errors.join("\n"));
+  if (errors.length > 0) throw new InputError(errors.join("\n"));
 
-  if (readJson(paths.planReview)?.run === draft.run) throw new Error(`run ${draft.run} の契約のレビューは記録済み`);
+  if (readJson(paths.planReview)?.run === draft.run) throw new InputError(`run ${draft.run} の契約のレビューは記録済み`);
 
   const entry = {
     run: draft.run,
