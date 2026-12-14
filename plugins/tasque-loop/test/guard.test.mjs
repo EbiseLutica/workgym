@@ -28,63 +28,61 @@ const call = (tool_name, tool_input, extra = {}) => ({
 const write = (file, extra = {}) => call("Write", { file_path: file, content: "x" }, extra);
 const run = (
   input,
-  { loadTask = task, others = [], amendments = [], readRoots = [], active = true, isIgnored = () => false, dir = projectDir } = {},
+  { loadTask = task, others = [], amendments = [], readRoots = [], isIgnored = () => false, dir = projectDir } = {},
 ) => {
   const loadContext = () => {
     const t = loadTask();
     return { task: t, tasks: [t, ...others], amendments };
   };
   const readOutside = () => readRoots;
-  return decide(input, { projectDir: dir, pluginRoot, loadContext, runActive: () => active, isIgnored, readOutside });
+  return decide(input, { projectDir: dir, pluginRoot, loadContext, isIgnored, readOutside });
 };
 const denied = (r) => r?.hookSpecificOutput?.permissionDecision === "deny";
+/** プロジェクト外の判定だけを受ける tasque-loop のエージェント（planner・implementer の個別の判定がない）。 */
+const reviewer = { agent_type: "tasque-loop:reviewer" };
 
-test("実行中でなければ tasque-loop 以外のエージェントは判定しない", () => {
-  const main = { agent_type: undefined };
-  assert.equal(run(write(join(projectDir, "..", "x.ts"), main), { active: false }), null);
-  assert.equal(run(write(join(projectDir, "..", "x.ts"), { agent_type: "Explore" }), { active: false }), null);
+test("メインエージェントと tasque-loop 以外のエージェントは、ランの実行中でも判定しない", () => {
+  for (const agent of [{ agent_type: undefined }, { agent_type: "Explore" }]) {
+    assert.equal(run(write(join(projectDir, "..", "x.ts"), agent)), null);
+    assert.equal(run(write("~/.claude/projects/x/memory/a.md", agent)), null);
+    assert.equal(run(call("Read", { file_path: join(tmpdir(), "secret") }, agent)), null);
+    assert.equal(run(call("Glob", { pattern: "../other/**" }, agent)), null);
+  }
 });
 
-test("実行中はメインエージェントでもプロジェクト外のファイル操作を拒否する", () => {
-  const main = { agent_type: undefined };
-  assert.ok(denied(run(write(join(projectDir, "..", "x.ts"), main))));
-  assert.ok(denied(run(call("Read", { file_path: join(tmpdir(), "secret") }, main))));
-  assert.ok(denied(run(call("Grep", { pattern: "x", path: join(projectDir, "..") }, main))));
-  assert.ok(denied(run(call("Glob", { pattern: "../other/**" }, main))));
-  assert.equal(run(write(join(projectDir, "README.md"), main)), null);
-  assert.equal(run(call("Glob", { pattern: "src/**/*.ts" }, main)), null);
-  assert.equal(run(call("Bash", { command: "cat /etc/hosts" }, main)), null);
+test("tasque-loop のエージェントはプロジェクト外のファイル操作を拒否する", () => {
+  assert.ok(denied(run(write(join(projectDir, "..", "x.ts"), reviewer))));
+  assert.ok(denied(run(call("Read", { file_path: join(tmpdir(), "secret") }, reviewer))));
+  assert.ok(denied(run(call("Grep", { pattern: "x", path: join(projectDir, "..") }, reviewer))));
+  assert.ok(denied(run(call("Glob", { pattern: "../other/**" }, reviewer))));
+  assert.equal(run(call("Read", { file_path: join(projectDir, "README.md") }, reviewer)), null);
+  assert.equal(run(call("Glob", { pattern: "src/**/*.ts" }, reviewer)), null);
+  assert.ok(denied(run(call("Read", { file_path: join(tmpdir(), "secret") }))));
 });
 
 test("Glob の相対パターンは path から解決して判定する（cwd がプロジェクトの親でもよい）", () => {
-  const main = { agent_type: undefined, cwd: join(projectDir, "..") };
-  assert.equal(run(call("Glob", { pattern: "src/*", path: projectDir }, main)), null);
-  assert.equal(run(call("Glob", { pattern: "**/*", path: projectDir }, main)), null);
-  assert.ok(denied(run(call("Glob", { pattern: "../*", path: projectDir }, main))));
-  assert.ok(denied(run(call("Glob", { pattern: "src/*" }, main))));
-});
-
-test("tasque-loop のエージェントは実行中でなくてもプロジェクト外を拒否する", () => {
-  assert.ok(denied(run(call("Read", { file_path: join(tmpdir(), "secret") }), { active: false })));
+  const agent = { ...reviewer, cwd: join(projectDir, "..") };
+  assert.equal(run(call("Glob", { pattern: "src/*", path: projectDir }, agent)), null);
+  assert.equal(run(call("Glob", { pattern: "**/*", path: projectDir }, agent)), null);
+  assert.ok(denied(run(call("Glob", { pattern: "../*", path: projectDir }, agent))));
+  assert.ok(denied(run(call("Glob", { pattern: "src/*" }, agent))));
 });
 
 test("スクラッチパッドは読み書き、プラグインのディレクトリは読み取りだけ許す", () => {
-  const main = { agent_type: undefined };
-  assert.equal(run(write(join(scratch, "tmp.txt"), main)), null);
-  assert.equal(run(call("Read", { file_path: join(pluginRoot, "skills", "x.md") }, main)), null);
-  assert.ok(denied(run(write(join(pluginRoot, "skills", "x.md"), main))));
+  assert.equal(run(write(join(scratch, "tmp.txt"), reviewer)), null);
+  assert.equal(run(call("Read", { file_path: join(pluginRoot, "skills", "x.md") }, reviewer)), null);
+  assert.ok(denied(run(write(join(pluginRoot, "skills", "x.md"), reviewer))));
 });
 
-test("read_outside のディレクトリは、実行中でも読み取りだけ許す", () => {
-  const main = { agent_type: undefined };
+test("read_outside のディレクトリは、読み取りだけ許す", () => {
   const shared = join(projectDir, "..", "shared");
   const opts = { readRoots: [shared] };
-  assert.equal(run(call("Read", { file_path: join(shared, "lib", "a.ts") }, main), opts), null);
+  assert.equal(run(call("Read", { file_path: join(shared, "lib", "a.ts") }, reviewer), opts), null);
   assert.equal(run(call("Grep", { pattern: "x", path: shared }), opts), null);
-  assert.equal(run(call("Glob", { pattern: "../shared/**/*.ts" }, main), opts), null);
-  assert.ok(denied(run(write(join(shared, "lib", "a.ts"), main), opts)));
+  assert.equal(run(call("Glob", { pattern: "../shared/**/*.ts" }, reviewer), opts), null);
+  assert.ok(denied(run(write(join(shared, "lib", "a.ts"), reviewer), opts)));
   assert.ok(denied(run(write(join(shared, "lib", "a.ts")), opts)));
-  assert.ok(denied(run(call("Read", { file_path: join(projectDir, "..", "other", "a.ts") }, main), opts)));
+  assert.ok(denied(run(call("Read", { file_path: join(projectDir, "..", "other", "a.ts") }, reviewer), opts)));
 });
 
 test("read_outside は tasque.config.json から読み、形式が不正なら設定の読み込みで例外、ガードでは空に倒す", () => {
@@ -197,7 +195,8 @@ test("フックスクリプトは .tasque/current と承認済み契約を使っ
     });
   assert.equal(hook(write(join(dir, "src/cli.ts"))), "");
   assert.equal(hook(write(join(dir, "src/index.ts"))), "");
-  assert.match(hook(write(join(dir, "..", "x.ts"), { agent_type: undefined })), /"deny"/);
+  assert.match(hook(write(join(dir, "..", "x.ts"), reviewer)), /"deny"/);
+  assert.equal(hook(write(join(dir, "..", "x.ts"), { agent_type: undefined })), "");
   assert.match(hook(write(join(dir, "test/config.test.ts"))), /T1 の受け入れテスト/);
 });
 
@@ -288,16 +287,15 @@ test("git に問い合わせられないときは implementer の書き込みを
 });
 
 test("先頭の ~ はホームディレクトリとして扱う", () => {
-  const main = { agent_type: undefined };
-  assert.ok(denied(run(call("Read", { file_path: "~/.ssh/id_rsa" }, main))));
-  assert.ok(denied(run(write("~/x.ts", main))));
+  assert.ok(denied(run(call("Read", { file_path: "~/.ssh/id_rsa" }, reviewer))));
+  assert.ok(denied(run(write("~/x.ts", reviewer))));
   assert.ok(denied(run(write("~"))));
 });
 
 test("相対パスは入力の cwd から解決する", () => {
   assert.ok(denied(run(write("config/generated/x.ts", { cwd: join(projectDir, "src") }))));
   assert.equal(run(write("src/config/generated/x.ts", { cwd: join(projectDir, "src") })), null);
-  assert.ok(denied(run(write("src/config/load.ts", { cwd: join(tmpdir(), "elsewhere"), agent_type: undefined }))));
+  assert.ok(denied(run(write("src/config/load.ts", { ...reviewer, cwd: join(tmpdir(), "elsewhere") }))));
 });
 
 test("planner は保護パスに書けず、下書きとテストは書ける", () => {
@@ -350,9 +348,9 @@ test("削除ツール: planner は保護パスと下書きを消せず、それ�
   assert.ok(allowed(run(del(join(projectDir, "test", "extra.test.ts"), planner))));
 });
 
-test("削除ツール: planner と implementer 以外は、実行中でなくても拒否する", () => {
+test("削除ツール: planner と implementer 以外は拒否する", () => {
   for (const agent_type of [undefined, "Explore", "tasque-loop:reviewer"]) {
-    assert.ok(denied(run(del(join(projectDir, "src", "config", "load.ts"), { agent_type }), { active: false })), agent_type);
+    assert.ok(denied(run(del(join(projectDir, "src", "config", "load.ts"), { agent_type }))), agent_type);
   }
 });
 

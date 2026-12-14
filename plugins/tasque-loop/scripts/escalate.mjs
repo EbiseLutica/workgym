@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { appendEscalation } from "./lib/run.mjs";
 
 const usage =
@@ -34,7 +35,9 @@ try {
     console.error(usage);
     process.exit(2);
   }
-  const entry = appendEscalation(cliProjectDir(), values.run, { task: values.task, q, context });
+  const projectDir = cliProjectDir();
+  const entry = appendEscalation(projectDir, values.run, { task: values.task, q, context });
+  for (const file of [values["q-file"], values["context-file"]]) if (file !== undefined) discardInputFile(projectDir, file);
   console.log(JSON.stringify(entry));
 } catch (e) {
   console.error(e.message);

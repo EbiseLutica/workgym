@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendEscalation, approvePlan, runPaths } from "../scripts/lib/run.mjs";
@@ -99,4 +99,23 @@ test("読めない回答ファイルはエラーにし、何も変えない", as
   assert.equal(r.status, 1);
   assert.match(r.stderr, /missing\.txt/);
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("記録した回答ファイルは、.tasque/tmp の中なら消し、外なら残す。記録できなければ残す", async () => {
+  const { dir, plan, answer } = await approved();
+  appendEscalation(dir, plan.run, { task: "T1", q: "q1" });
+  appendEscalation(dir, plan.run, { task: "T1", q: "q2" });
+  const tmp = join(dir, ".tasque", "tmp");
+  mkdirSync(tmp, { recursive: true });
+  writeFileSync(join(tmp, "answer.txt"), "回答");
+  writeFileSync(join(dir, "a.txt"), "回答");
+
+  assert.equal(answer("T1", ".tasque/tmp/answer.txt").status, 0);
+  assert.equal(existsSync(join(tmp, "answer.txt")), false);
+  assert.equal(answer("T1", "a.txt").status, 0);
+  assert.equal(existsSync(join(dir, "a.txt")), true);
+
+  writeFileSync(join(tmp, "answer.txt"), "回答");
+  assert.equal(answer("T1", ".tasque/tmp/answer.txt").status, 1);
+  assert.equal(existsSync(join(tmp, "answer.txt")), true);
 });

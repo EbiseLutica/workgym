@@ -10,7 +10,7 @@ export const CONFIG_FILE = "tasque.config.json";
  *   null なら全体テストは走らせない
  * - diff_exclude: 記録する diff 量の計算から外すパス（lockfile、生成物など）。スコープ照合からは外さない
  * - command_timeout_sec: 受け入れコマンドや全体テスト1本あたりのタイムアウト
- * - read_outside: ランの実行中にも読み取りを許す、プロジェクト外のディレクトリ（モノレポの隣のパッケージなど）。
+ * - read_outside: tasque-loop のエージェントにも読み取りを許す、プロジェクト外のディレクトリ（モノレポの隣のパッケージなど）。
  *   プロジェクトからの相対パスか絶対パス。書き込みは許さない
  */
 export const DEFAULTS = {

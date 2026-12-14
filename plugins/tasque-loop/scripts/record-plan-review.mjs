@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { recordPlanReview } from "./lib/plan-review.mjs";
 
 const usage = "usage: record-plan-review.mjs --result-file <パス>";
@@ -34,7 +35,9 @@ const readResult = (file) => {
 };
 
 try {
-  const entry = recordPlanReview(cliProjectDir(), readResult(values["result-file"]));
+  const projectDir = cliProjectDir();
+  const entry = recordPlanReview(projectDir, readResult(values["result-file"]));
+  discardInputFile(projectDir, values["result-file"]);
   console.log(JSON.stringify(entry));
 } catch (e) {
   console.error(e.message);
