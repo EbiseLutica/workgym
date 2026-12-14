@@ -18,6 +18,12 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
 - コミット: リポジトリ規約優先、なければ本スキルの形。帰属表記の指定あれば全コミットに
 - 台帳: `commit.mjs`・`verify.mjs --phase pr` が記録。`ledger.ok` false → 止まらず完了報告に書く。手動 `cd "<P>" && node $S/ledger.mjs --run <run>` は PR 作成後に修正 push した後と `references/stop.md` の場面のみ（失敗で止まらない）
 
+原始人モード（genshijin）がセッションで有効な時:
+- サブエージェント向けプロンプトはメインも極限モードで書く
+- サブエージェント・codex への全プロンプト末尾に次を足す（フックはサブエージェントに届かないため）:
+  > 返答・報告は原始人極限モード（敬語・前置き・助詞削除、体言止め、→ 可）。指摘行の各欄も同じ。通常日本語のまま: 契約の中身（`title`・`summary`・`goal`・`uncertain` の `q` 等。人間がページ・コミットで読む）、エスカレーションの質問（人間にそのまま見せる）、コード・コメント・テスト。否定・限定語・数値・パス・識別子は削らない。報告の形（`## 結果`、`|` 区切りの行、`未読:`、`以上`）は変えない
+- 人間への返答はセッションの指示どおり
+
 引数: `$ARGUMENTS`
 
 `$S` = `${CLAUDE_PLUGIN_ROOT}/scripts`（Bash では展開済み絶対パス）。`references/<名>.md` = `${CLAUDE_PLUGIN_ROOT}/skills/run/references/<名>.md`、該当場面で Read。
