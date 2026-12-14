@@ -11,6 +11,7 @@ import {
   ContractError,
   loadApproval,
   loadApproved,
+  restoreTests,
   runPaths,
   sha256Of,
   taskFile,
@@ -99,8 +100,44 @@ test("承認記録に基点コミットとテストのハッシュを残し、�
   assert.equal(approval.base_commit, git("rev-parse", "HEAD").trim());
   assert.equal(approval.branch, "work");
   assert.deepEqual(Object.keys(approval.tests), ["test/cli.test.ts", "test/config.test.ts"]);
-  assert.equal(approval.tests["test/cli.test.ts"], sha256Of(readFileSync(join(dir, "test/cli.test.ts"))));
+  assert.equal(approval.tests["test/cli.test.ts"], sha256Of(Buffer.from("// test/cli.test.ts\n")));
   assert.ok(existsSync(runPaths(dir, plan.run).baseline));
+});
+
+test("承認したテストは退避して作業ツリーから外し、コミットしない。restoreTests でタスクの分だけ戻す", async () => {
+  const { dir, git } = await approvableProject();
+  const plan = decidedPlan();
+  const head = git("rev-parse", "HEAD").trim();
+  approvePlan(dir, plan);
+  const { approval } = loadApproval(dir, plan.run);
+  const saved = runPaths(dir, plan.run).tests;
+  assert.equal(git("rev-parse", "HEAD").trim(), head);
+  assert.equal(git("status", "--porcelain").trim(), "");
+  assert.equal(readFileSync(join(saved, "test/cli.test.ts"), "utf8"), "// test/cli.test.ts\n");
+
+  const [t1, t2] = plan.tasks;
+  assert.deepEqual(restoreTests(dir, plan.run, t1, approval), t1.tests);
+  assert.deepEqual(restoreTests(dir, plan.run, t1, approval), []);
+  assert.ok(t1.tests.every((t) => existsSync(join(dir, t))));
+  assert.ok(t2.tests.every((t) => !existsSync(join(dir, t))));
+
+  writeFileSync(join(saved, t2.tests[0]), "// 書き換えた\n");
+  assert.throws(() => restoreTests(dir, plan.run, t2, approval), /退避したテスト .*承認時と違う/);
+});
+
+test("承認時、既存の追跡済みテストに書き足したものは HEAD の中身に戻し、復元で承認時の中身にする", async () => {
+  const repo = makeRepo({ files: { "test/cli.test.ts": "// 既存\n" } });
+  await verifyBaseline(repo.dir);
+  for (const t of examplePlan().tasks.flatMap((task) => task.tests)) repo.put(t, `// ${t}\n`);
+  const plan = decidedPlan();
+  approvePlan(repo.dir, plan);
+  assert.equal(readFileSync(join(repo.dir, "test/cli.test.ts"), "utf8"), "// 既存\n");
+  assert.equal(repo.git("status", "--porcelain").trim(), "");
+
+  const { approval } = loadApproval(repo.dir, plan.run);
+  const owner = plan.tasks.find((t) => t.tests.includes("test/cli.test.ts"));
+  restoreTests(repo.dir, plan.run, owner, approval);
+  assert.equal(readFileSync(join(repo.dir, "test/cli.test.ts"), "utf8"), "// test/cli.test.ts\n");
 });
 
 test("tests のファイルがなければ承認しない", async () => {

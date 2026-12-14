@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { git } from "./git.mjs";
+import { isSamePath } from "./paths.mjs";
 import { DISPOSITIONS, reviewRounds, SEVERITIES } from "./review.mjs";
 import { loadApproval, runPaths, taskFile } from "./run.mjs";
 
@@ -76,7 +77,8 @@ export function buildRecord(projectDir, run) {
 
 /**
  * ランを台帳の <project>/<run>/ に書き、そのランのパスだけを台帳のリポジトリにコミットする。承認済みのランでなければ例外。
- * raw/ は .tasque/runs/<run>/ の今の内容に置き換える（コピー元で消えたファイルも消す）。record.json は buildRecord の集計で作り直す。
+ * raw/ は .tasque/runs/<run>/ の今の内容に置き換える（コピー元で消えたファイルも消す）。
+ * ただし退避したテスト（tests/）は写さない（中身はプロジェクトの履歴に残り、台帳に置くと大きなフィクスチャまで溜まるため）。record.json は buildRecord の集計で作り直す。
  * 台帳がない、または空のディレクトリなら git init する。中身のあるディレクトリが git リポジトリのルートでなければ例外（既存のディレクトリを勝手に git 管理にしない）。
  * raw/ と record.json を書いたあとでそのランのパスを git add -A し、HEAD と比べて変わりがなければコミットせず committed: false を返す（前回のコミット失敗で残ったファイルも拾う）。
  * コミットに失敗したら書いたファイルは残したまま例外にする。原因を確かめてから同じ呼び方でやり直す。
@@ -98,7 +100,8 @@ export function writeRun(dir, projectDir, run) {
   const runDir = join(dir, rel);
   mkdirSync(runDir, { recursive: true });
   rmSync(join(runDir, "raw"), { recursive: true, force: true });
-  cpSync(runPaths(projectDir, run).dir, join(runDir, "raw"), { recursive: true });
+  const paths = runPaths(projectDir, run);
+  cpSync(paths.dir, join(runDir, "raw"), { recursive: true, filter: (src) => !isSamePath(src, paths.tests) });
   writeFileSync(join(runDir, "record.json"), JSON.stringify(summary, null, 2) + "\n");
 
   try {
@@ -112,7 +115,7 @@ export function writeRun(dir, projectDir, run) {
 }
 
 /**
- * 区切りの処理（承認後のテストのコミット・タスクのコミット・verify pr）の最後に台帳へ記録する。
+ * 区切りの処理（タスクのテストのコミット・タスクのコミット・verify pr）の最後に台帳へ記録する。
  * 台帳の失敗で本来の処理を失敗にしないよう、例外は投げずに { ok: false, error } で返す。呼び出し側は警告として出す。
  * 次の区切りで成功すれば、ランの記録全体を写し直すので追いつく。
  */

@@ -7,7 +7,12 @@ import { git } from "./git.mjs";
 import { REVIEW_ROUNDS, reviewRounds } from "./review.mjs";
 import { loadAmendments, loadApproved, runPaths, taskFile } from "./run.mjs";
 
-const AMENDMENT_LABELS = { delete: "削除", edit_denied: "deny のファイルの編集", edit_test: "受け入れテストの編集" };
+const AMENDMENT_LABELS = {
+  delete: "削除",
+  edit_denied: "deny のファイルの編集",
+  edit_test: "受け入れテストの編集",
+  accept_red: "実装前に受け入れコマンドが落ちないまま進める（Red 確認の不合格を許す）",
+};
 
 /**
  * reviewer に読ませる資料を .tasque/tmp/review-<タスク>-<ラウンド>.md に書き、そのパスを返す。
@@ -44,7 +49,9 @@ export function writeReviewPacket(projectDir, run, { task: taskId, round }) {
 
   const amendments = loadAmendments(projectDir, run).filter((a) => a.task === taskId);
   if (amendments.length > 0) {
-    const lines = amendments.map((a) => `- ${AMENDMENT_LABELS[a.kind]}: ${inlineCode(a.path)}（エスカレーション ${a.escalation} の回答）`);
+    const lines = amendments.map(
+      (a) => `- ${AMENDMENT_LABELS[a.kind]}${a.path ? `: ${inlineCode(a.path)}` : ""}（エスカレーション ${a.escalation} の回答）`,
+    );
     sections.push(
       section(
         "人間が許した例外（契約の追補）",

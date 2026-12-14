@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { commitRun } from "../scripts/lib/commit.mjs";
 import { approvePlan } from "../scripts/lib/run.mjs";
 import { verifyBaseline, verifyPost, verifyPre } from "../scripts/lib/verify.mjs";
 import { makeRepo } from "./helpers.mjs";
@@ -35,8 +36,7 @@ async function setup() {
   await verifyBaseline(repo.dir);
   repo.put("test/check.mjs", CHECK);
   approvePlan(repo.dir, { version: 1, run: RUN, summary: "s", request: "impl.txt に ok と書く", base: "main", tasks: [T1] });
-  repo.git("add", "--", "test/check.mjs");
-  repo.git("commit", "-q", "-m", "test: acceptance");
+  commitRun(repo.dir, RUN, { task: "T1", tests: true, prefix: "test:" });
   await verifyPre(repo.dir, RUN, "T1");
   const tasks = join(repo.dir, ".tasque", "runs", RUN, "tasks");
   return {

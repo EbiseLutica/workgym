@@ -117,13 +117,17 @@ export function statusMark(r) {
 /**
  * 実装前の検査。作業ツリーがクリーンで、planner のテストがコミット済みで、ベースブランチの上にいないことを確かめる。
  * 契約の delete に挙がったファイルがあれば、それらが追跡済みであることも確かめる。
+ * 続けてこのタスクの受け入れコマンドを走らせ、実装前なので落ちる（fail）ことを確かめる（Red 確認）。
+ * 前のタスクを実装した後、このタスクのテストだけを足した状態で走らせるので、承認前の Red 確認と違い、後のタスクのテストに邪魔されない。
+ * fail 以外（通った・壊れている・タイムアウト）は、人間が accept_red の追補で許していない限り不合格。
+ * 受け入れコマンドが作業ツリーを変えたときも不合格（clean_after_red）。
  * 通れば HEAD をこのタスクの基点として記録する。delete のファイルはここでは消さず、post が消す
  * （implementer が消す前の中身を読んで、改名・移動できるように）。
  * 基点の記録がすでにあるタスクには使えない（基点を動かさないため）。
  * pre を通過済みでないことを確かめてから、.tasque/current をこのタスクにする（検査に落ちても戻さない）。ガードはこれを見て、このタスクの契約（deny とテスト）で implementer を止める。
  */
 export async function verifyPre(projectDir, run, taskId) {
-  const { plan, task } = load(projectDir, run, taskId);
+  const { plan, task, config } = load(projectDir, run, taskId);
   if (existsSync(statePath(projectDir, run, taskId))) {
     throw new Error(`${taskId} は pre の検査を通過済み。基点は記録し直さない`);
   }
@@ -151,6 +155,18 @@ export async function verifyPre(projectDir, run, taskId) {
   const untracked = deletes.filter((p) => !isTrackedAs(projectDir, p));
   checks.push(
     check("delete_tracked", untracked.length === 0, untracked.length ? `追跡済みのファイルではない: ${untracked.join(", ")}` : ""),
+  );
+
+  const accepted = loadAmendments(projectDir, run).some((a) => a.task === taskId && a.kind === "accept_red");
+  for (const a of task.acceptance) {
+    const r = await exec(projectDir, a, config);
+    const red = r.status === "fail";
+    const detail = red ? "" : accepted ? `${statusMark(r)}（accept_red の追補で許されている）` : statusMark(r);
+    checks.push(check(`red: ${a.cmd}`, red || accepted, detail, r));
+  }
+  const dirtied = changedSince(layout, "HEAD").filter((f) => !dirty.includes(f));
+  checks.push(
+    check("clean_after_red", dirtied.length === 0, dirtied.length ? `受け入れコマンドが作業ツリーを変えた: ${dirtied.join(", ")}` : ""),
   );
 
   const result = { ...finish(run, taskId, "pre", checks), warnings };

@@ -119,11 +119,7 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
   `uncertain` への人間の答えを原文のまま `.tasque/plan.draft.json` の `decision` に書く。答えのない項目は聞き直す。`cd "<P>" && node $S/approve.mjs .tasque/plan.draft.json`
   - 拒否（検査・Red 後に下書きやテストが変化、など）→ planner 呼び戻しで検査を受け直させ、2 の手順2〜4。検査結果を書き直すのは planner 終了時フックのみ → 読み直しや Red だけの再実行では通らない。人間がレビュー中にテスト・下書きを直していたら planner に伝え、その内容を保たせる
 
-承認後、`cd "<P>" && node $S/commit.mjs --run <run> --tests --prefix <接頭辞>` で受け入れテストをコミット（契約 `tests` のみ。全タスクの `tests` 空ならコミットなし）。
-- 接頭辞: `git log --oneline -20` でリポジトリの書き方（`test:`、`test(scope):` など）に合わせる。なければ `test:`
-- リポジトリのコミットが日本語でない → `--prefix` の代わりに `--subject <件名>` で件名全体
-- 帰属表記の指定 → 1行ずつ `--trailer <行>`
-- 4-6 も同じ
+承認でテストはコミットしない。承認が全テストを `.tasque/runs/<run>/tests/` に退避、作業ツリーから外す（後タスクのテストが前タスクのビルドを壊さないため）。各タスクのテストは 4-1 で戻してコミット。自分で戻す・コミット禁止。
 
 ## 完了の確かめ方
 
@@ -142,7 +138,14 @@ implementer・reviewer・plan-reviewer は API エラー（利用上限など）
 
 ### 4-1. 準備
 
-`cd "<P>" && node $S/verify.mjs --run <run> --task <id> --phase pre`。pre が `.tasque/current` をこのタスクにし、ガードがこのタスクの契約（`deny`・テスト）を使う。落ちたら理由を見せて停止。`delete` のファイルはここで消えない（4-3 の post が消す）。
+1. `cd "<P>" && node $S/commit.mjs --run <run> --task <id> --tests --prefix <接頭辞>` でこのタスクの受け入れテストを戻してコミット（`tests` 空・コミット済みならコミットなし）
+   - 接頭辞: `git log --oneline -20` でリポジトリの書き方（`test:`、`test(scope):` など）に合わせる。なければ `test:`
+   - リポジトリのコミットが日本語でない → `--prefix` の代わりに `--subject <件名>` で件名全体
+   - 帰属表記の指定 → 1行ずつ `--trailer <行>`
+   - 4-6 も同じ
+2. `cd "<P>" && node $S/verify.mjs --run <run> --task <id> --phase pre`。pre が `.tasque/current` をこのタスクにし、ガードがこのタスクの契約（`deny`・テスト）を使う。`delete` のファイルはここで消えない（4-3 の post が消す）。pre はこのタスクの受け入れコマンドも実行、実装前に落ちること（Red）を確認
+   - `red: <cmd>` 不合格（実装前に通った・壊れている・タイムアウト）→ implementer に直せない。`references/escalation.md` のエスカレーションへ。コマンド出力を見せ、テストを直すかこのまま進めるか聞く。回答後 pre 再実行
+   - ほかの不合格 → 理由を見せて停止
 
 ### 4-2. 実装
 

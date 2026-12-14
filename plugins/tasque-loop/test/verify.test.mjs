@@ -20,6 +20,7 @@ import {
   verifyPre,
   verifyRed,
 } from "../scripts/lib/verify.mjs";
+import { commitRun } from "../scripts/lib/commit.mjs";
 import { examplePlan, makeRepo } from "./helpers.mjs";
 
 const RUN = "r1";
@@ -44,7 +45,7 @@ const task = (id, extra = {}) => ({
 });
 
 /**
- * 練習用リポジトリを作り、基点の記録 → planner のテスト → 承認 → テストのコミットまで進めた状態にする。
+ * 練習用リポジトリを作り、基点の記録 → planner のテスト → 承認 → 全タスクのテストの復元とコミットまで進めた状態にする。
  * sub を指定すると、リポジトリのサブディレクトリをプロジェクトにする。
  */
 async function setup({ config, tasks = [task("T1")], files = {}, sub = "" } = {}) {
@@ -53,8 +54,7 @@ async function setup({ config, tasks = [task("T1")], files = {}, sub = "" } = {}
   repo.put("test/check.mjs", CHECK);
   for (const t of tasks.flatMap((x) => x.tests)) if (t !== "test/check.mjs") repo.put(t, "process.exit(1);\n");
   approvePlan(repo.dir, { version: 1, run: RUN, summary: "s", request: "impl.txt に ok と書く", base: "main", tasks });
-  repo.git("add", "--", ...tasks.flatMap((x) => x.tests));
-  repo.git("commit", "-q", "-m", "test: acceptance");
+  for (const t of tasks) commitRun(repo.dir, RUN, { task: t.id, tests: true, prefix: "test:" });
   return repo;
 }
 
@@ -112,6 +112,35 @@ test("pre: 未コミットの変更やテストがあれば落とし、直せば
   assert.ok(names.includes("tests_committed"));
   git("checkout", "--", "test/check.mjs");
   assert.deepEqual(failed(await verifyPre(dir, RUN, "T1")), []);
+});
+
+test("pre: 受け入れコマンドが実装前に落ちなければ red で落とし、accept_red の追補があれば通す", async () => {
+  const passes = task("T1", { acceptance: [{ cmd: 'node -e "process.exit(0)"', why: "w" }] });
+  const { dir } = await setup({ tasks: [passes] });
+  const first = await verifyPre(dir, RUN, "T1");
+  assert.deepEqual(failed(first), ['red: node -e "process.exit(0)"']);
+  assert.match(first.checks.find((c) => c.name.startsWith("red:")).detail, /実装前から通った/);
+
+  appendEscalation(dir, RUN, { task: "T1", q: "実装前から通るが進めてよいか" });
+  recordAnswer(dir, RUN, { task: "T1", answer: "このまま進めてよい" });
+  assert.throws(() => appendAmendment(dir, RUN, { task: "T1", kind: "accept_red", path: "test/check.mjs" }), /パスを渡さない/);
+  const entry = appendAmendment(dir, RUN, { task: "T1", kind: "accept_red" });
+  assert.equal(entry.path, undefined);
+  assert.throws(() => appendAmendment(dir, RUN, { task: "T1", kind: "accept_red" }), /もうある/);
+
+  const second = await verifyPre(dir, RUN, "T1");
+  assert.deepEqual(failed(second), []);
+  assert.match(second.checks.find((c) => c.name.startsWith("red:")).detail, /accept_red/);
+});
+
+test("pre: 受け入れコマンドが作業ツリーを変えたら clean_after_red で落とす", async () => {
+  const dirty = task("T1", {
+    acceptance: [{ cmd: 'node -e "require(\'fs\').writeFileSync(\'junk.txt\', \'x\'); process.exit(1)"', why: "w" }],
+  });
+  const { dir } = await setup({ tasks: [dirty] });
+  const r = await verifyPre(dir, RUN, "T1");
+  assert.deepEqual(failed(r), ["clean_after_red"]);
+  assert.match(r.checks.find((c) => c.name === "clean_after_red").detail, /junk\.txt/);
 });
 
 test("pre: 通過済みのタスクにはもう一度使えない（基点を動かさない）", async () => {
@@ -190,7 +219,12 @@ test("post: 他のタスクのテストの変更も検出する", async () => {
 
 test("post: 受け入れコマンドが書き換えたファイルも判定に含め、そのことを残す", async () => {
   const sneaky = task("T1", {
-    acceptance: [{ cmd: 'node -e "require(\'fs\').writeFileSync(\'docs.txt\', \'x\')"', why: "副作用" }],
+    acceptance: [
+      {
+        cmd: 'node -e "const fs = require(\'fs\'); if (!fs.existsSync(\'src/impl.txt\')) process.exit(1); fs.writeFileSync(\'docs.txt\', \'x\')"',
+        why: "副作用",
+      },
+    ],
   });
   const { dir, put } = await setup({ tasks: [sneaky] });
   await verifyPre(dir, RUN, "T1");
@@ -368,7 +402,7 @@ test("monorepo: プロジェクト外の変更はスコープ違反、.tasque �
       { cmd: 'node -e "process.exit(require(\'fs\').existsSync(\'impl.txt\') ? 0 : 1)"', cwd: "src", why: "cwd" },
     ],
   });
-  const { dir, git, put, putRoot } = await setup({ sub: "packages/app", tasks: [t1] });
+  const { dir, git, put, putRoot } = await setup({ sub: "packages/app", tasks: [t1], files: { "src/.keep": "" } });
   await verifyPre(dir, RUN, "T1");
   put("src/impl.txt", "ok\n");
   assert.deepEqual(failed(await verifyPost(dir, RUN, "T1")).length, 0, "within project");
