@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig, readOutsideRoots } from "./config.mjs";
 import { CONTROL_PATHS, HIDING_FILES, amendedPaths, isDenied, isProtectedPath, matchesAny, testOwner } from "./contract.mjs";
@@ -37,8 +37,9 @@ const PLANNER_ALLOW = [".tasque/plan.draft.json"];
 /**
  * PreToolUse の入力から判定を返す。null は「判定なし」（通常の権限フローに任せる）。
  * 1. 削除ツールは planner と implementer 以外には使わせない
- * 2. tasque-loop の実行中（.tasque/current がある）か tasque-loop のエージェントなら、プロジェクト外へのファイル操作を拒否する。
- *    ただし tasque.config.json の read_outside に挙げたディレクトリは読み取りだけ許す
+ * 2. tasque-loop のエージェントなら、プロジェクト外へのファイル操作を拒否する。
+ *    ただし tasque.config.json の read_outside に挙げたディレクトリは読み取りだけ許す。
+ *    メインエージェントと他のエージェントは、ランの実行中でも判定しない（Bash を止めないので、ファイルツールだけ縛っても守れない）
  * 3. planner の書き込みと削除は、保護パス（.tasque の制御ファイル・.git・.claude・CLAUDE.md）を拒否する
  * 4. implementer なら、さらに実行中タスクの deny に一致するパス、ラン内のどのタスクのテスト、git が無視するパスへの書き込みと削除を拒否する。
  *    deny とテストは、人間が契約の追補で許したパス（書かれた名前との完全一致）に限って通す。
@@ -53,7 +54,6 @@ export function decide(
     projectDir,
     pluginRoot = undefined,
     loadContext = defaultLoadContext,
-    runActive = defaultRunActive,
     isIgnored = defaultIsIgnored,
     readOutside = defaultReadOutside,
   },
@@ -64,7 +64,7 @@ export function decide(
   }
 
   const isTasqueAgent = typeof input.agent_type === "string" && input.agent_type.startsWith(AGENT_PREFIX);
-  if (!isTasqueAgent && !runActive(projectDir)) return null;
+  if (!isTasqueAgent) return null;
 
   const base = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : projectDir;
   const readRoots = READ_TOOLS.includes(tool) ? [pluginRoot, ...readOutside(projectDir)] : [];
@@ -134,7 +134,7 @@ export function decide(
 
 /**
  * フックの入力と環境からプロジェクトディレクトリを決めて判定する（guard.mjs の本体）。
- * プロジェクトディレクトリを決められないときは、tasque-loop のエージェントか実行中か、削除ツールなら拒否する。
+ * プロジェクトディレクトリを決められないときは、tasque-loop のエージェントか削除ツールなら拒否する。
  */
 export function decideHook(input, { envProjectDir, pluginRoot, resolveDir = resolveProjectDir, ...rest } = {}) {
   let projectDir;
@@ -142,8 +142,7 @@ export function decideHook(input, { envProjectDir, pluginRoot, resolveDir = reso
     projectDir = resolveDir({ cwd: input.cwd, envProjectDir });
   } catch (e) {
     const isTasqueAgent = typeof input.agent_type === "string" && input.agent_type.startsWith(AGENT_PREFIX);
-    const fallback = envProjectDir ?? input.cwd;
-    if (isTasqueAgent || input.tool_name === DELETE_TOOL || (fallback && defaultRunActive(fallback))) {
+    if (isTasqueAgent || input.tool_name === DELETE_TOOL) {
       return deny(`プロジェクトディレクトリを決められない: ${e.message}`);
     }
     return null;
@@ -237,10 +236,6 @@ export function defaultReadOutside(projectDir) {
   } catch {
     return [];
   }
-}
-
-function defaultRunActive(projectDir) {
-  return existsSync(join(projectDir, ".tasque", "current"));
 }
 
 /** git check-ignore でパスが無視されるかを返す。git が使えない・エラーのときは例外。 */

@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { appendReview, REVIEW_VERDICTS } from "./lib/run.mjs";
 
 const usage = "usage: review-feedback.mjs --verdict changes_requested|approved --text-file <パス>";
@@ -22,7 +23,9 @@ if (!REVIEW_VERDICTS.includes(values.verdict) || values["text-file"] === undefin
 
 try {
   const text = readFileSync(values["text-file"], "utf8").replace(/\r?\n$/, "");
-  const entry = appendReview(cliProjectDir(), { verdict: values.verdict, text });
+  const projectDir = cliProjectDir();
+  const entry = appendReview(projectDir, { verdict: values.verdict, text });
+  discardInputFile(projectDir, values["text-file"]);
   console.log(JSON.stringify(entry));
 } catch (e) {
   console.error(e.message);

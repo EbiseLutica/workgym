@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { recordAnswer } from "./lib/run.mjs";
 
 const usage = "usage: answer.mjs --run <run> --task <id> --answer-file <パス>";
@@ -23,7 +24,9 @@ if (!values.run || !values.task || !values["answer-file"]) {
 
 try {
   const answer = readFileSync(values["answer-file"], "utf8").replace(/\r?\n$/, "");
-  const entry = recordAnswer(cliProjectDir(), values.run, { task: values.task, answer });
+  const projectDir = cliProjectDir();
+  const entry = recordAnswer(projectDir, values.run, { task: values.task, answer });
+  discardInputFile(projectDir, values["answer-file"]);
   console.log(JSON.stringify(entry));
 } catch (e) {
   console.error(e.message);

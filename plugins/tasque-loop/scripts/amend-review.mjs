@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { amendReview } from "./lib/review.mjs";
 
 const usage = "usage: amend-review.mjs --run <run> --task <id> --amendments-file <パス>";
@@ -19,7 +20,10 @@ if (!values.run || !values.task || !values["amendments-file"]) {
 
 try {
   const amendments = JSON.parse(readFileSync(values["amendments-file"], "utf8"));
-  console.log(JSON.stringify(amendReview(cliProjectDir(), values.run, { task: values.task, amendments })));
+  const projectDir = cliProjectDir();
+  const entry = amendReview(projectDir, values.run, { task: values.task, amendments });
+  discardInputFile(projectDir, values["amendments-file"]);
+  console.log(JSON.stringify(entry));
 } catch (e) {
   console.error(e.message);
   process.exit(1);

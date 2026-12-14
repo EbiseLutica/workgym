@@ -176,7 +176,7 @@ implementer はテストを編集できないので、planner は承認の時点
 
 ## ガード（PreToolUse フック）
 
-`onFailure: "block"` で fail-closed にする。契約が読めない、git に問い合わせられないなどの異常はすべて拒否に倒す。判定は `.tasque/current` があるとき（ラン中）か、tasque-loop のエージェントのときに行う。
+`onFailure: "block"` で fail-closed にする。契約が読めない、git に問い合わせられないなどの異常はすべて拒否に倒す。判定は tasque-loop のエージェント（planner・plan-reviewer・implementer・reviewer）に行う。メインエージェントと他のエージェントは、ラン中でも判定しない（Bash を止めないので、ファイルツールだけ縛っても守れず、メモリへの書き込みなど正当な操作だけが止まる）。
 
 - プロジェクトの外へのファイル操作は拒否する。ただし `tasque.config.json` の `read_outside` に挙げたディレクトリは、読み取り（Read・Glob・Grep）だけ許す
 - どの階層でも、`.git`・`.claude` ディレクトリと `CLAUDE.md`・`CLAUDE.local.md` には書かせない
@@ -245,6 +245,7 @@ implementer はテストを編集できないので、planner は承認の時点
 ### 修正とエスカレーション
 
 - post の失敗もレビューの指摘も、implementer を呼び直して直させる（ガードの許可リストが効いたまま直させるため）。post の失敗を直させるのは2回まで
+- 呼び直すときは、前の implementer を再開せず、新しく起動する。再開のコストは修正の大きさではなく、それまでの会話の長さで決まるため
 - implementer が契約では決められない点を見つけたら、編集をやめて報告する。メインエージェントは `escalate.mjs` で記録し、そのタスクで止めて人間に聞く。回答はそのまま implementer に渡す。回答が例外（削除・`deny` のファイルの編集・テストの編集）を許すなら追補を記録して続ける。それ以上に契約を変える必要がある回答なら、そのランでは進めない
   - implementer の文章はシェルに通さず、ファイルに書いて `--q-file` / `--context-file` で渡す
 - 修正中に implementer が異議を返した場合、reviewer の指摘への異議はメインエージェントが判断して却下できる。verify の結果（テストや検査）への異議は却下できず、エスカレーションに回す

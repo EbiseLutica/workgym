@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { REVIEW_ROUNDS, recordReview } from "./lib/review.mjs";
 
 const usage = "usage: record-review.mjs --run <run> --task <id> --round <1|2> --findings-file <パス>";
@@ -38,7 +39,9 @@ const readFindings = (file) => {
 
 try {
   const findings = readFindings(values["findings-file"]);
-  const entry = recordReview(cliProjectDir(), values.run, { task: values.task, round: Number(values.round), findings });
+  const projectDir = cliProjectDir();
+  const entry = recordReview(projectDir, values.run, { task: values.task, round: Number(values.round), findings });
+  discardInputFile(projectDir, values["findings-file"]);
   console.log(JSON.stringify(entry));
 } catch (e) {
   console.error(e.message);

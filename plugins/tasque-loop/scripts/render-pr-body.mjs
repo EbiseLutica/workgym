@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { cliProjectDir } from "./lib/git.mjs";
+import { discardInputFile } from "./lib/input-file.mjs";
 import { renderPrReview } from "./lib/pr-review.mjs";
 
 const usage = "usage: render-pr-body.mjs --run <run> --body-file <パス>";
@@ -24,6 +25,7 @@ try {
   const out = join(dir, "pr-body.md");
   mkdirSync(dir, { recursive: true });
   writeFileSync(out, `${body}\n\n${review}`);
+  discardInputFile(projectDir, values["body-file"]);
   console.log(out);
 } catch (e) {
   console.error(e.message);
