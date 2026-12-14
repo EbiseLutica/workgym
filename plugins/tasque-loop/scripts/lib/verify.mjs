@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runCommand } from "./command.mjs";
 import { CONFIG_FILE, loadConfig, testCommand } from "./config.mjs";
@@ -119,9 +119,11 @@ export function statusMark(r) {
  * 通れば HEAD をこのタスクの基点として記録する。delete のファイルはここでは消さず、post が消す
  * （implementer が消す前の中身を読んで、改名・移動できるように）。
  * 基点の記録がすでにあるタスクには使えない（基点を動かさないため）。
+ * 最初に .tasque/current をこのタスクにする。ガードはこれを見て、このタスクの契約（deny とテスト）で implementer を止める。
  */
 export async function verifyPre(projectDir, run, taskId) {
   const { plan, task } = load(projectDir, run, taskId);
+  writeFileSync(currentPath(projectDir), JSON.stringify({ run, task: taskId }) + "\n");
   if (existsSync(statePath(projectDir, run, taskId))) {
     throw new Error(`${taskId} は pre の検査を通過済み。基点は記録し直さない`);
   }
@@ -239,9 +241,12 @@ export async function verifyPost(projectDir, run, taskId) {
  *   （どのタスクの allow にも一致しない変更は落とさず、diff.outside_allow に記録する）
  * - テストファイルの中身が承認時のハッシュと一致する（人間が追補で編集を許したテストは除く）
  * - test_cmd があれば全体テストが通り、全タスクの受け入れコマンドが通る
+ * 最初に .tasque/current を消す（全タスクが終わり、ガードがタスクの契約で止める段階は過ぎたため）。
+ * 合否とは別に、origin の基点がランの間に進んだコミット数を base_behind に残す（取り込みはしない）。
  */
 export async function verifyPr(projectDir, run) {
   const { plan, approval } = loadApproval(projectDir, run);
+  rmSync(currentPath(projectDir), { force: true });
   const config = loadConfig(projectDir);
   const layout = repoLayout(projectDir);
   const base = approval.base_commit;
@@ -292,8 +297,26 @@ export async function verifyPr(projectDir, run) {
     checks,
     diff: { base, changed, ...size, deleted: declared, outside_allow: outsideAllow },
     amendments,
+    base_behind: baseBehind(projectDir, plan.base),
   };
   return save(projectDir, run, "pr", result);
+}
+
+/**
+ * origin の基点を fetch し、HEAD に含まれていないコミットの数を { count } で返す。
+ * origin がない・fetch できないなど、確かめられなければ { error }（PR 本文の「検証していないこと」に書くため）。
+ */
+function baseBehind(projectDir, base) {
+  const fetch = spawnSync("git", ["fetch", "-q", "origin", base], { cwd: projectDir, encoding: "utf8" });
+  if (fetch.status !== 0) return { error: `git fetch origin ${base} に失敗した: ${(fetch.error?.message ?? fetch.stderr).trim()}` };
+  const r = spawnSync("git", ["rev-list", "--count", `HEAD..refs/remotes/origin/${base}`], { cwd: projectDir, encoding: "utf8" });
+  if (r.status !== 0) return { error: `origin/${base} と比べられない: ${(r.error?.message ?? r.stderr).trim()}` };
+  return { count: Number(r.stdout.trim()) };
+}
+
+/** 実行中のタスク（ガードが使う契約）を示すファイル。 */
+function currentPath(projectDir) {
+  return join(projectDir, ".tasque", "current");
 }
 
 /**

@@ -111,6 +111,19 @@ export function writeRun(dir, projectDir, run) {
   return { dir: runDir, committed: true };
 }
 
+/**
+ * 区切りの処理（承認後のテストのコミット・タスクのコミット・verify pr）の最後に台帳へ記録する。
+ * 台帳の失敗で本来の処理を失敗にしないよう、例外は投げずに { ok: false, error } で返す。呼び出し側は警告として出す。
+ * 次の区切りで成功すれば、ランの記録全体を写し直すので追いつく。
+ */
+export function recordLedger(projectDir, run, env = process.env) {
+  try {
+    return { ok: true, ...writeRun(ledgerDir(env), projectDir, run) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 function assertLedgerRoot(dir) {
   const r = spawnSync("git", ["rev-parse", "--show-prefix"], { cwd: dir, encoding: "utf8" });
   if (r.status !== 0 || r.stdout.trim() !== "") {

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendAmendment,
@@ -273,6 +275,30 @@ test("pr: コミット済みなら通り、未コミットの変更があれば�
 
   put("src/pad.txt", "pad\n".repeat(20));
   assert.deepEqual(failed(await verifyPr(dir, RUN)), ["clean_tree"]);
+});
+
+test("pre は .tasque/current をそのタスクにし、pr は消す。pr は origin の基点の進みを base_behind に残す", async () => {
+  const { dir, git, put } = await setup();
+  const current = join(dir, ".tasque", "current");
+  await verifyPre(dir, RUN, "T1");
+  assert.deepEqual(JSON.parse(readFileSync(current, "utf8")), { run: RUN, task: "T1" });
+
+  put("src/impl.txt", "ok\n");
+  git("add", "--", "src/impl.txt");
+  git("commit", "-q", "-m", "feat: T1");
+  const noOrigin = await verifyPr(dir, RUN);
+  assert.equal(existsSync(current), false);
+  assert.match(noOrigin.base_behind.error, /fetch/);
+
+  const bare = mkdtempSync(join(tmpdir(), "tasque-origin-"));
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git("remote", "add", "origin", bare);
+  git("push", "-q", "origin", "main");
+  git("switch", "-q", "main");
+  git("commit", "-q", "--allow-empty", "-m", "main が進んだ");
+  git("push", "-q", "origin", "main");
+  git("switch", "-q", "work");
+  assert.deepEqual((await verifyPr(dir, RUN)).base_behind, { count: 1 });
 });
 
 test("pr: 承認時の基点コミットを使う（main が進んでも差分を見失わない）", async () => {

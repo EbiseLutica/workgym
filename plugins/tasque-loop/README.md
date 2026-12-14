@@ -11,24 +11,26 @@
 
 ## 流れ
 
-1. Claude Code のワークツリーに入った直後に `verify --phase baseline` を走らせ、基点を記録する
+1. Claude Code のワークツリーに入った直後に `start.mjs` を走らせ、ワークツリー・基点・レビュワーの設定を確かめて、基点を記録する（`verify --phase baseline`）
 2. planner が `.tasque/plan.draft.json`（契約の下書き）と受け入れテストを書く。SubagentStop フックが下書きを検査し、不正なら差し戻す（最大2回）。結果は `.tasque/plan.draft.check.json`
 3. `verify --phase red` で、実装前の受け入れコマンドが落ちることを確かめる。結果は `.tasque/plan.draft.red.json`
 4. `render-review.mjs` が契約・テスト・Red 確認の結果をレビュー用のページ（`.tasque/tmp/review.html`）にまとめ、人間がそれを見てレビューする。ランの最初の下書きだけは、並行して plan-reviewer も契約とテストをレビューする。両方の結果が揃ってから、直してほしい点があれば planner に一度にまとめて戻し、2 からやり直す（直した後の下書きは人間だけが見る）
-5. 人間が承認したら、メインエージェントが人間の言葉をそのまま `uncertain` の `decision` に書き、`approve.mjs` で承認する。続けて、契約の `tests` に挙げたパスだけを明示してテストをコミットする
-6. タスクごとに、`verify --phase pre` → implementer が実装 → `verify --phase post` → 観点別の reviewer によるレビュー（最大2ラウンド）→ 1タスク1コミット
+5. 人間が承認したら、メインエージェントが人間の言葉をそのまま `uncertain` の `decision` に書き、`approve.mjs` で承認する。続けて、`commit.mjs --tests` で契約の `tests` に挙げたパスだけをコミットする
+6. タスクごとに、`verify --phase pre` → implementer が実装 → `verify --phase post` → 観点別の reviewer によるレビュー（最大2ラウンド）→ `commit.mjs --task` で1タスク1コミット
 7. 全タスクが終わったら `verify --phase pr` を通し、PR を作る。セッションはワークツリーに残ったまま終わる
 8. ワークツリーの削除はハーネス（Claude Code のセッションのアーカイブなど）に任せる。`.tasque/`（git に無視されている）はワークツリーと一緒に消えるので、承認後の記録は区切りごとに台帳へ写す
 
 ## 記録
 
-ランの実行中に、次のスクリプトが `.tasque/runs/<run>/` に記録を残します。`ledger.mjs` がそれらをローカル台帳（`TASQUE_LEDGER_DIR`、なければ `~/.tasque/ledger`。remote のない独立した git リポジトリ）にコミットします。台帳では1ランが1ディレクトリになり、`raw/`（`.tasque/runs/<run>/` の写し）と `record.json`（集計）が入ります。run スキルは区切りのたびに `ledger.mjs --run <run>` を呼び、呼ぶたびに `raw/` と `record.json` を今の内容にします。変化がなければコミットしません。
+ランの実行中に、次のスクリプトが `.tasque/runs/<run>/` に記録を残します。`ledger.mjs` がそれらをローカル台帳（`TASQUE_LEDGER_DIR`、なければ `~/.tasque/ledger`。remote のない独立した git リポジトリ）にコミットします。台帳では1ランが1ディレクトリになり、`raw/`（`.tasque/runs/<run>/` の写し）と `record.json`（集計）が入ります。区切り（テストのコミット・タスクのコミット・`verify --phase pr`）では `commit.mjs` と `verify` が同じ処理で台帳に記録し、記録するたびに `raw/` と `record.json` を今の内容にします。変化がなければコミットしません。台帳の失敗では終了コードを変えず、結果の `ledger` に載せます。
 
 - `review-feedback.mjs --verdict changes_requested|approved --text-file <パス>`: 契約の下書きへの人間のレビュー（原文）
-- `record-plan-review.mjs --result-file <パス>`: 契約の下書きへの plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュつき。ランに1回だけ）
+- `record-plan-review.mjs --report-file <パス>`: 契約の下書きへの plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュつき。ランに1回だけ）。報告の文章をそのまま渡すと、スクリプトが行を読んで記録する
 - `escalate.mjs` / `answer.mjs --answer-file <パス>`: implementer のエスカレーションと人間の回答
 - `amend-contract.mjs --run <run> --task <id> --kind <種類> --path <パス>`: 回答で人間が許した例外（契約の追補。下の「人間が許す例外」）
-- `record-review.mjs --run <run> --task <id> --round <1|2> --findings-file <パス>`: reviewer の指摘とその扱い
+- `collect-review.mjs --run <run> --task <id> --round <1|2> --report <観点>=<パス>...`: 記録ではなく、3観点の reviewer の報告を読んで、通し番号つきの指摘の一覧を `.tasque/tmp/` に書く。報告の形を満たさない・未読がある観点は、やり直すよう返す
+- `record-review.mjs --run <run> --task <id> --round <1|2> [--decisions-file <パス>]`: 集めた指摘に、却下と重複の決定を反映して記録する（ほかは blocker・major を修正、minor・nit を繰越にする）
+- `commit.mjs --run <run> (--tests | --task <id>) --prefix <接頭辞>`: 記録ではなく、受け入れテストか、post を通ったタスクの変更だけをコミットし、台帳にも記録する
 - `amend-review.mjs --run <run> --task <id> --amendments-file <パス>`: 記録済みのレビューへの、後からの却下と指摘の追加（`tasks/<id>.review-amendments.json`。元の記録は書き換えない）
 - `render-pr-body.mjs --run <run> --body-file <パス>`: 記録ではなく、PR 本文の後ろにレビュー欄（修正・却下・繰越）を記録から作って足す。全タスクの記録がそろっていなければ失敗する
 - `review-packet.mjs --run <run> --task <id> --round <1|2>`: 記録ではなく、reviewer に読ませる資料（契約・要件・post の結果・変更したファイルの一覧）を `.tasque/tmp/` に書く。既存のファイルの差分はファイルごとの `.diff` に分けて書き、資料にはパスだけを載せる

@@ -5,11 +5,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordReview } from "../scripts/lib/review.mjs";
 import { appendEscalation, approvePlan, recordAnswer, runPaths } from "../scripts/lib/run.mjs";
 import { approvableProject, decidedPlan } from "./helpers.mjs";
 
 const CLI = fileURLToPath(new URL("../scripts/ledger.mjs", import.meta.url));
-const RECORD_REVIEW = fileURLToPath(new URL("../scripts/record-review.mjs", import.meta.url));
 
 /**
  * 承認済みのランと、一時ディレクトリの台帳。
@@ -128,12 +128,10 @@ const f = (severity, disposition, extra = {}) => ({
 });
 
 /**
- * record-review CLI でレビュー結果を記録する。記録できなければテストを落とす。
+ * レビュー結果を記録する。
  */
 function review(s, task, round, findings) {
-  writeFileSync(join(s.dir, "findings.json"), JSON.stringify(findings));
-  const r = s.spawn(RECORD_REVIEW, ["--run", s.plan.run, "--task", task, "--round", String(round), "--findings-file", "findings.json"]);
-  assert.equal(r.status, 0, r.stderr);
+  recordReview(s.dir, s.plan.run, { task, round, findings });
 }
 
 /**
