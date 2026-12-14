@@ -71,6 +71,13 @@ function tree(root) {
 }
 
 /**
+ * 台帳の raw/ に写るべきランの記録（.tasque/runs/<run>/ から、退避したテストの tests/ を除いたもの）。
+ */
+function runTree(root) {
+  return Object.fromEntries(Object.entries(tree(root)).filter(([rel]) => !rel.startsWith("tests/")));
+}
+
+/**
  * 台帳のリポジトリで、そのランの置き場所の下に追跡されているファイル（/ 区切り、ソート済み）。
  */
 function tracked(s) {
@@ -81,7 +88,7 @@ function tracked(s) {
  * 追跡されるべきファイルの一覧（.tasque/runs/<run>/ の今の中身の写しと record.json）。
  */
 function expectedTracked(s) {
-  const raw = Object.keys(tree(s.paths.dir)).map((rel) => `${s.runRel}/raw/${rel}`);
+  const raw = Object.keys(runTree(s.paths.dir)).map((rel) => `${s.runRel}/raw/${rel}`);
   return [...raw, `${s.runRel}/record.json`].sort();
 }
 
@@ -215,7 +222,7 @@ test("正常系: --run はランの集計を <プロジェクト>/<run>/record.j
   const s = await setup();
   populate(s);
   const projectStatus = s.git("status", "--porcelain");
-  const source = tree(s.paths.dir);
+  const source = runTree(s.paths.dir);
 
   const r = s.ledger();
   assert.equal(r.status, 0, r.stderr);
@@ -280,7 +287,7 @@ test("正常系: 記録がまだ少ない承認直後でも --run は raw/ と r
   const r = s.ledger();
   assert.equal(r.status, 0, r.stderr);
 
-  assert.deepEqual(tree(s.rawDir()), tree(s.paths.dir));
+  assert.deepEqual(tree(s.rawDir()), runTree(s.paths.dir));
   assert.ok(existsSync(s.recordPath()));
   assert.deepEqual(tracked(s), expectedTracked(s));
   assert.equal(s.lgit("status", "--porcelain").trim(), "");
@@ -296,7 +303,7 @@ test("正常系: --run を繰り返すと、raw/ を最新の内容（コピー�
   const r = s.ledger();
   assert.equal(r.status, 0, r.stderr);
 
-  assert.deepEqual(tree(s.rawDir()), tree(s.paths.dir));
+  assert.deepEqual(tree(s.rawDir()), runTree(s.paths.dir));
   assert.equal(existsSync(join(s.rawDir(), "tasks", "T1.post-history.json")), false);
   const record = JSON.parse(readFileSync(s.recordPath(), "utf8"));
   assert.deepEqual(record.human.reviews, [{ at: "2026-11-26T02:00:00.000Z", verdict: "approved", text: "変えた" }]);
@@ -333,7 +340,7 @@ test("正常系: ランの記録が変わっていなければ、--run はコミ
 
   assert.equal(s.lgit("rev-parse", "HEAD").trim(), head);
   assert.equal(readFileSync(s.recordPath(), "utf8"), record);
-  assert.deepEqual(tree(s.rawDir()), tree(s.paths.dir));
+  assert.deepEqual(tree(s.rawDir()), runTree(s.paths.dir));
   assert.equal(s.lgit("status", "--porcelain").trim(), "");
 });
 
@@ -400,7 +407,7 @@ test("正常系: TASQUE_LEDGER_DIR がなければ ~/.tasque/ledger に書く。
     assert.deepEqual(t.scope_violations, []);
     assert.deepEqual(t.review, emptyReview);
   }
-  assert.deepEqual(tree(s.rawDir(ledgerDir)), tree(s.paths.dir));
+  assert.deepEqual(tree(s.rawDir(ledgerDir)), runTree(s.paths.dir));
   const status = execFileSync("git", ["status", "--porcelain"], { cwd: ledgerDir, env: s.env, encoding: "utf8" });
   assert.equal(status.trim(), "");
 });
@@ -424,7 +431,7 @@ test("異常系→やり直し: 台帳へのコミットに失敗したら exit 
   const failed = s.ledger();
   assert.equal(failed.status, 1);
   assert.notEqual(failed.stderr.trim(), "");
-  assert.deepEqual(tree(s.rawDir()), tree(s.paths.dir));
+  assert.deepEqual(tree(s.rawDir()), runTree(s.paths.dir));
   assert.ok(existsSync(s.recordPath()));
   assert.equal(spawnSync("git", ["rev-parse", "-q", "--verify", "HEAD"], { cwd: s.ledgerDir, env: s.env }).status === 0, false);
 
@@ -459,7 +466,7 @@ test("異常系→やり直し: 一度コミットした後に台帳へのコミ
   assert.equal(r.status, 0, r.stderr);
 
   assert.notEqual(s.lgit("rev-parse", "HEAD").trim(), head);
-  assert.deepEqual(tree(s.rawDir()), tree(s.paths.dir));
+  assert.deepEqual(tree(s.rawDir()), runTree(s.paths.dir));
   const committedRecord = JSON.parse(s.lgit("show", `HEAD:${s.runRel}/record.json`));
   assert.deepEqual(committedRecord.human.reviews, [{ at: "2026-11-26T02:00:00.000Z", verdict: "approved", text: "変えた" }]);
   assert.equal(committedRecord.tasks[1].review.rounds, 1);

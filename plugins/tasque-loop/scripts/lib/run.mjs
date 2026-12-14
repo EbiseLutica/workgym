@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   AMENDMENT_KINDS,
+  PATHLESS_AMENDMENT_KINDS,
   RUN_ID,
   TASK_ID,
   declaredDeletes,
@@ -11,7 +12,7 @@ import {
   testOwner,
   validatePlan,
 } from "./contract.mjs";
-import { currentBranch, isTrackedAs } from "./git.mjs";
+import { currentBranch, git, isTrackedAs } from "./git.mjs";
 import { canonicalPathError, isSamePath } from "./paths.mjs";
 import { draftDigest, draftPaths, planDigest, readJson } from "./plan-check.mjs";
 
@@ -26,6 +27,7 @@ export const REVIEW_VERDICTS = ["changes_requested", "approved"];
  * - amendments.json: エスカレーションへの回答で人間が許した例外（契約の追補）。追記だけ
  * - reviews.json: 承認時に下書きから移した、人間のレビュー結果の記録
  * - plan-review.json: 承認時に下書きから移した、plan-reviewer のレビュー結果の記録
+ * - tests/: 承認時に作業ツリーから退避した受け入れテスト（プロジェクト相対のパスのまま置く）。各タスクの pre の前に戻してコミットする
  */
 export function runPaths(projectDir, run) {
   if (!RUN_ID.test(run)) throw new Error(`run id が不正: ${run}`);
@@ -39,6 +41,7 @@ export function runPaths(projectDir, run) {
     amendments: join(dir, "amendments.json"),
     reviews: join(dir, "reviews.json"),
     planReview: join(dir, "plan-review.json"),
+    tests: join(dir, "tests"),
   };
 }
 
@@ -64,6 +67,7 @@ export function baselinePath(projectDir) {
  * - HEAD が detached か、現在のブランチが契約の base と同じ（ベースブランチで直接作業させない）
  * - tests に挙げたファイルがない
  * 承認記録には基点コミット（base_commit）と、全タスクのテストファイルの sha256 を残す。
+ * 承認したら、全タスクのテストを退避して作業ツリーから外す（stashTests）。コミットはしない。
  * 下書きのレビュー結果があれば、承認に成功したあとでランの reviews.json に移す。
  * 同じ run の plan-reviewer の記録があれば、ランの plan-review.json に移す（別の run の記録は残す）。
  * 戻り値は凍結した契約のパスとハッシュ。
@@ -112,7 +116,51 @@ export function approvePlan(projectDir, plan, { now = new Date() } = {}) {
   const draft = draftPaths(projectDir);
   if (existsSync(draft.reviews)) renameSync(draft.reviews, paths.reviews);
   if (readJson(draft.planReview)?.run === plan.run) renameSync(draft.planReview, paths.planReview);
+  stashTests(projectDir, plan.run, Object.keys(tests));
   return { path: paths.approved, sha256 };
+}
+
+/**
+ * 承認したテストをランの tests/ に写し、作業ツリーから外す。
+ * テストを一度にコミットすると、テストプロジェクトをまとめてビルドする言語では、後のタスクのテストが参照する
+ * 未実装の型のせいで前のタスクの受け入れコマンドが落ちる。そのため各タスクのテストは、そのタスクの pre の直前に戻す（restoreTests）。
+ * 追跡済みのファイル（planner が既存のテストに書き足したもの）は HEAD の中身に戻し、未追跡のファイルは消す。
+ * 途中で止まっても戻せるよう、全部写してから外す。
+ */
+function stashTests(projectDir, run, tests) {
+  const dir = runPaths(projectDir, run).tests;
+  for (const t of tests) {
+    mkdirSync(dirname(join(dir, t)), { recursive: true });
+    copyFileSync(join(projectDir, t), join(dir, t));
+  }
+  for (const t of tests) {
+    if (isTrackedAs(projectDir, t)) git(projectDir, ["--literal-pathspecs", "checkout", "HEAD", "--", t]);
+    else rmSync(join(projectDir, t), { force: true });
+  }
+}
+
+/**
+ * タスクのテストを、承認時に退避した中身で作業ツリーに戻す。中身が承認時と同じファイルはそのままにする。
+ * 退避したファイルがない・承認時と違うときは例外（作業ツリーのファイルが承認時と同じなら退避したものは見ない）。
+ * 戻したパスを返す。
+ */
+export function restoreTests(projectDir, run, task, approval) {
+  const dir = runPaths(projectDir, run).tests;
+  const recorded = approval.tests ?? {};
+  const restored = [];
+  for (const t of task.tests) {
+    if (!recorded[t]) throw new Error(`テスト ${t} の承認時のハッシュがない`);
+    const file = join(projectDir, t);
+    if (existsSync(file) && sha256Of(readFileSync(file)) === recorded[t]) continue;
+    const saved = join(dir, t);
+    if (!existsSync(saved) || sha256Of(readFileSync(saved)) !== recorded[t]) {
+      throw new Error(`退避したテスト ${t} がない、または承認時と違う`);
+    }
+    mkdirSync(dirname(file), { recursive: true });
+    copyFileSync(saved, file);
+    restored.push(t);
+  }
+  return restored;
 }
 
 /**
@@ -223,6 +271,7 @@ export function loadAmendments(projectDir, run) {
  * - delete: 追跡済みのファイルそのままの名前で、どのタスクのテストでもなく、どのタスクでもまだ消す予定にない
  * - edit_denied: このタスクの deny に一致し、テストではない（テストは edit_test で開ける）
  * - edit_test: どれかのタスクの tests に挙がった名前そのまま
+ * accept_red はパスを持たない。path を渡すと例外で、同じタスクに2件は記録しない。
  */
 export function appendAmendment(projectDir, run, { task, kind, path, escalation }, { now = new Date() } = {}) {
   const plan = loadApproved(projectDir, run);
@@ -239,6 +288,13 @@ export function appendAmendment(projectDir, run, { task, kind, path, escalation 
   if (!source) throw new Error(`エスカレーション ${escalation} はない`);
   if (source.task !== task) throw new Error(`エスカレーション ${escalation} は ${source.task} のもの`);
   if (!("answer" in source)) throw new Error(`エスカレーション ${escalation} はまだ回答されていない`);
+
+  if (PATHLESS_AMENDMENT_KINDS.includes(kind)) {
+    if (path !== undefined) throw new Error(`${kind} の追補にはパスを渡さない`);
+    const amendments = loadAmendments(projectDir, run);
+    if (amendments.some((a) => a.task === task && a.kind === kind)) throw new Error(`${task} の ${kind} の追補はもうある`);
+    return writeAmendment(projectDir, run, amendments, { task, kind, escalation, at: now.toISOString() });
+  }
 
   if (typeof path !== "string" || path === "") throw new Error("path が空");
   const shape = canonicalPathError(path, { glob: false });
@@ -263,10 +319,12 @@ export function appendAmendment(projectDir, run, { task, kind, path, escalation 
     throw new Error(`${path} はどのタスクの tests にもない。tests に挙がった名前のまま書く`);
   }
 
-  const entry = { task, kind, path, escalation, at: now.toISOString() };
+  return writeAmendment(projectDir, run, amendments, { task, kind, path, escalation, at: now.toISOString() });
+}
+
+function writeAmendment(projectDir, run, amendments, entry) {
   amendments.push(entry);
-  const file = runPaths(projectDir, run).amendments;
-  writeFileSync(file, JSON.stringify(amendments, null, 2) + "\n");
+  writeFileSync(runPaths(projectDir, run).amendments, JSON.stringify(amendments, null, 2) + "\n");
   return entry;
 }
 

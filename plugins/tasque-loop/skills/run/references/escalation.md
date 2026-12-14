@@ -1,6 +1,6 @@
 # 停止とエスカレーション
 
-implementer の `停止` 時に読む（4-2・4-3・4-4 の修正中すべて同じ扱い）。
+implementer の `停止` 時に読む（4-2・4-3・4-4 の修正中すべて同じ扱い）。4-1 の pre の `red` 不合格も下のエスカレーションへ（implementer 起動前。停止の種類の判定は不要）。
 
 ## 停止の種類
 
@@ -34,6 +34,7 @@ implementer の `停止` 時に読む（4-2・4-3・4-4 の修正中すべて同
 - `delete`: 追跡済みファイルの削除。消すのは post（4-3）。メインも implementer も自分で消さない
 - `edit_denied`: `deny` 一致ファイルの編集
 - `edit_test`: 受け入れテストの編集。implementer が直す
+- `accept_red`: pre の `red` 不合格を許す。パスなし、タスク単位（`--path` 渡さない）。回答が「このまま進める」→ これだけ。「テストを直す」→ 直すテスト毎の `edit_test` + `accept_red`（テストを直すのは implementer、実装と一緒に。直したテストの Red は未確認 → PR 本文「検証していないこと」へ）。記録後 pre 再実行 → 4-2。implementer に回答を渡す
 
 範囲の明示がない回答（「テストは直していい」等）→ どのパスか聞き直す。範囲を広げて解釈しない。
 
@@ -41,6 +42,7 @@ implementer の `停止` 時に読む（4-2・4-3・4-4 の修正中すべて同
 
 ```
 cd "<P>" && node $S/amend-contract.mjs --run <run> --task <id> --kind <delete|edit_denied|edit_test> --path <パス>
+cd "<P>" && node $S/amend-contract.mjs --run <run> --task <id> --kind accept_red
 ```
 
 exit 1 → 理由（追跡済みでない、`deny` 不一致等）を見せ、パスを確かめ直す。

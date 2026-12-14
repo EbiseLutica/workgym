@@ -109,4 +109,11 @@ test("CLI: 記録した項目を出力し、引数の誤りは exit 2、記録�
   const dup = run(...base, "--path", "src/old.txt", "--escalation", "1");
   assert.equal(dup.status, 1);
   assert.match(dup.stderr, /もうある/);
+
+  const red = run("--run", RUN, "--task", "T1", "--kind", "accept_red");
+  assert.equal(red.status, 0, red.stderr);
+  assert.equal(JSON.parse(red.stdout).kind, "accept_red");
+  const redWithPath = run("--run", RUN, "--task", "T1", "--kind", "accept_red", "--path", "src/old.txt");
+  assert.equal(redWithPath.status, 1);
+  assert.match(redWithPath.stderr, /パスを渡さない/);
 });

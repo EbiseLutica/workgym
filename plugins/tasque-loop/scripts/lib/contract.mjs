@@ -208,8 +208,14 @@ export function validatePlan(plan, { stage = "draft" } = {}) {
  * - delete: 追跡済みのファイルの削除。契約の delete と同じく、post が git rm する
  * - edit_denied: deny に一致するファイルの編集
  * - edit_test: 受け入れテストの編集
+ * - accept_red: pre の Red 確認の不合格（実装前に受け入れコマンドが落ちないこと）を許す。パスを持たず、タスク単位で記録する
  */
-export const AMENDMENT_KINDS = ["delete", "edit_denied", "edit_test"];
+export const AMENDMENT_KINDS = ["delete", "edit_denied", "edit_test", "accept_red"];
+
+/**
+ * パスを持たない（タスク単位で記録する）追補の種類。
+ */
+export const PATHLESS_AMENDMENT_KINDS = ["accept_red"];
 
 /**
  * 追補のうち、タスクと種類が一致するもののパス。

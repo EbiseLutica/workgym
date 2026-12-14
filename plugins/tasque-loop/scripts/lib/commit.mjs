@@ -2,14 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InputError } from "./errors.mjs";
 import { git, headCommit, repoLayout } from "./git.mjs";
-import { loadApproval, runPaths } from "./run.mjs";
+import { loadApproval, restoreTests, runPaths } from "./run.mjs";
 import { changesSince, testsTampered, workFingerprint } from "./verify.mjs";
 
 /**
  * ランの区切りのコミットを作る。
- * - tests: 承認後、全タスクの tests に挙げたパスだけをコミットする。中身が承認時と違えばコミットしない。
- *   件名は既定で「<prefix> <run> の受け入れテスト」。どのタスクの tests も空ならコミットしない
- * - task: タスクの post の結果（通ったもの）の diff.changed から diff.deleted を除いたパスだけを git add してコミットする。
+ * - tests: task の pre の前に、そのタスクの tests を承認時に退避した中身で作業ツリーに戻し（restoreTests）、それらのパスだけをコミットする。
+ *   中身が承認時と違えばコミットしない。件名は既定で「<prefix> <タスクの title> の受け入れテスト」、本文は「tasque <run> <id>」。
+ *   tests が空のタスクや、すでにコミット済みで変わっていないとき（やり直し）はコミットしない
+ * - それ以外: タスクの post の結果（通ったもの）の diff.changed から diff.deleted を除いたパスだけを git add してコミットする。
  *   diff.deleted は post が git rm でステージ済み。件名は既定で「<prefix> <タスクの title>」、本文は「tasque <run> <id>」。
  *   post の後に作業ツリーが変わっていれば（変更の一覧か中身が post のときと違えば）、検査していない変更なのでコミットしない
  * subject を渡すと、件名をそれにする（リポジトリのコミットが日本語でないときなど）。
@@ -22,29 +23,31 @@ import { changesSince, testsTampered, workFingerprint } from "./verify.mjs";
 export function commitRun(projectDir, run, { task, tests = false, prefix, subject: customSubject, trailers = [] }) {
   if (!prefix?.trim() && !customSubject?.trim()) throw new Error("prefix か subject のどちらかが要る");
   const { plan, approval } = loadApproval(projectDir, run);
+  const t = plan.tasks.find((x) => x.id === task);
+  if (!t) throw new Error(`run ${run} にタスク ${task} はない`);
 
   let paths;
   let expected;
   let subject;
-  let body = null;
+  const body = `tasque ${run} ${task}`;
   if (tests) {
-    paths = [...new Set(plan.tasks.flatMap((t) => t.tests))];
+    paths = t.tests;
     expected = paths;
-    subject = `${(prefix ?? "").trim()} ${run} の受け入れテスト`;
-    if (paths.length === 0) return { commit: null, subject, paths };
-    const tampered = testsTampered(projectDir, plan, approval);
-    if (tampered.length > 0) throw new Error(`承認後に変わったテストがある: ${tampered.join(", ")}`);
+    subject = `${(prefix ?? "").trim()} ${t.title} の受け入れテスト`;
   } else {
-    const t = plan.tasks.find((x) => x.id === task);
-    if (!t) throw new Error(`run ${run} にタスク ${task} はない`);
     const post = loadPassedPost(projectDir, run, task);
     const deleted = post.diff.deleted ?? [];
     paths = post.diff.changed.filter((p) => !deleted.includes(p));
     expected = [...paths, ...deleted];
     subject = `${(prefix ?? "").trim()} ${t.title}`;
-    body = `tasque ${run} ${task}`;
   }
   if (customSubject && customSubject.trim()) subject = customSubject.trim();
+  if (tests) {
+    if (paths.length === 0) return { commit: null, subject, paths };
+    restoreTests(projectDir, run, t, approval);
+    const tampered = testsTampered(projectDir, { tasks: [t] }, approval);
+    if (tampered.length > 0) throw new Error(`承認後に変わったテストがある: ${tampered.join(", ")}`);
+  }
 
   const layout = repoLayout(projectDir);
   const staged = () =>
@@ -57,14 +60,16 @@ export function commitRun(projectDir, run, { task, tests = false, prefix, subjec
 
   if (paths.length > 0) git(projectDir, ["--literal-pathspecs", "add", "--", ...paths]);
   const now = staged();
-  if (now.length === 0) throw new Error("コミットする変更がない");
+  if (now.length === 0) {
+    if (tests) return { commit: null, subject, paths };
+    throw new Error("コミットする変更がない");
+  }
   if (!tests) {
     const missing = expected.filter((p) => !now.includes(p));
     if (missing.length > 0) throw new Error(`コミットするはずのパスがステージにない: ${missing.join(", ")}`);
   }
 
-  const message = ["-m", subject];
-  if (body) message.push("-m", body);
+  const message = ["-m", subject, "-m", body];
   if (trailers.length > 0) message.push("-m", trailers.join("\n"));
   git(projectDir, ["commit", "-q", ...message]);
   return { commit: headCommit(projectDir), subject, paths };

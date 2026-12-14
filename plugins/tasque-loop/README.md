@@ -15,8 +15,8 @@
 2. planner が `.tasque/plan.draft.json`（契約の下書き）と受け入れテストを書く。SubagentStop フックが下書きを検査し、不正なら差し戻す（最大2回）。結果は `.tasque/plan.draft.check.json`
 3. `verify --phase red` で、実装前の受け入れコマンドが落ちることを確かめる。結果は `.tasque/plan.draft.red.json`
 4. `render-review.mjs` が契約・テスト・Red 確認の結果をレビュー用のページ（`.tasque/tmp/review.html`）にまとめ、人間がそれを見てレビューする。ランの最初の下書きだけは、並行して plan-reviewer も契約とテストをレビューする。両方の結果が揃ってから、直してほしい点があれば planner に一度にまとめて戻し、2 からやり直す（直した後の下書きは人間だけが見る）
-5. 人間が承認したら、メインエージェントが人間の言葉をそのまま `uncertain` の `decision` に書き、`approve.mjs` で承認する。続けて、`commit.mjs --tests` で契約の `tests` に挙げたパスだけをコミットする
-6. タスクごとに、`verify --phase pre` → implementer が実装 → `verify --phase post` → 観点別の reviewer によるレビュー（最大2ラウンド）→ `commit.mjs --task` で1タスク1コミット
+5. 人間が承認したら、メインエージェントが人間の言葉をそのまま `uncertain` の `decision` に書き、`approve.mjs` で承認する。承認では全タスクのテストを `.tasque/runs/<run>/tests/` に退避して作業ツリーから外し、コミットはしない
+6. タスクごとに、`commit.mjs --task <id> --tests` でそのタスクのテストを戻してコミット → `verify --phase pre`（受け入れコマンドが実装前に落ちることも確かめる）→ implementer が実装 → `verify --phase post` → 観点別の reviewer によるレビュー（最大2ラウンド）→ `commit.mjs --task` で1タスク1コミット
 7. 全タスクが終わったら `verify --phase pr` を通し、PR を作る。セッションはワークツリーに残ったまま終わる
 8. ワークツリーの削除はハーネス（Claude Code のセッションのアーカイブなど）に任せる。`.tasque/`（git に無視されている）はワークツリーと一緒に消えるので、承認後の記録は区切りごとに台帳へ写す
 
@@ -27,10 +27,10 @@
 - `review-feedback.mjs --verdict changes_requested|approved --text-file <パス>`: 契約の下書きへの人間のレビュー（原文）
 - `record-plan-review.mjs --report-file <パス>`: 契約の下書きへの plan-reviewer の指摘と `uncertain` の候補（Red 確認を通った下書きのハッシュつき。ランに1回だけ）。報告の文章をそのまま渡すと、スクリプトが行を読んで記録する
 - `escalate.mjs` / `answer.mjs --answer-file <パス>`: implementer のエスカレーションと人間の回答
-- `amend-contract.mjs --run <run> --task <id> --kind <種類> --path <パス>`: 回答で人間が許した例外（契約の追補。下の「人間が許す例外」）
+- `amend-contract.mjs --run <run> --task <id> --kind <種類> [--path <パス>]`: 回答で人間が許した例外（契約の追補。下の「人間が許す例外」）
 - `collect-review.mjs --run <run> --task <id> --round <1|2> --report <観点>=<パス>...`: 記録ではなく、3観点の reviewer の報告を読んで、通し番号つきの指摘の一覧を `.tasque/tmp/` に書く。報告の形を満たさない（終わりの「以上」の行がない、崩れた指摘の行がある、など）・未読がある観点は、やり直すよう返す
 - `record-review.mjs --run <run> --task <id> --round <1|2> [--decisions-file <パス>]`: 集めた指摘に、却下と重複の決定を反映して記録する（ほかは blocker・major を修正、minor・nit を繰越にする）。重複は重いほうに残し、まとめた指摘はその `duplicates` に残す
-- `commit.mjs --run <run> (--tests | --task <id>) --prefix <接頭辞>`: 記録ではなく、受け入れテスト（承認時の中身のまま）か、post を通ったタスクの変更（post の後に変わっていないもの）だけをコミットし、台帳にも記録する
+- `commit.mjs --run <run> --task <id> [--tests] --prefix <接頭辞>`: 記録ではなく、そのタスクの受け入れテスト（承認時に退避した中身を戻したもの）か、post を通ったタスクの変更（post の後に変わっていないもの）だけをコミットし、台帳にも記録する
 - `amend-review.mjs --run <run> --task <id> --amendments-file <パス>`: 記録済みのレビューへの、後からの却下と指摘の追加（`tasks/<id>.review-amendments.json`。元の記録は書き換えない）
 - `render-pr-body.mjs --run <run> --body-file <パス>`: 記録ではなく、PR 本文の後ろにレビュー欄（修正・却下・繰越）を記録から作って足す。全タスクの記録がそろっていなければ失敗する
 - `review-packet.mjs --run <run> --task <id> --round <1|2>`: 記録ではなく、reviewer に読ませる資料（契約・要件・post の結果・変更したファイルの一覧）を `.tasque/tmp/` に書く。既存のファイルの差分はファイルごとの `.diff` に分けて書き、資料にはパスだけを載せる
@@ -45,7 +45,7 @@
 | --- | --- | --- |
 | `baseline` | worktree 作成直後、planner より前 | HEAD・ブランチ・日時と、`test_cmd` の結果を `.tasque/baseline.json` に記録する。全体テストが落ちれば exit 1（ランを始めない） |
 | `red` | 承認前 | 下書きの受け入れコマンドを実行する。通常の失敗（✖ Red）だけが期待どおりで、実装前から通った・コマンドが壊れている・タイムアウトは warning として表示する |
-| `pre` | 各タスクの実装前 | 作業ツリーがクリーン、テストがコミット済み、ベースブランチの上にいない、契約の `delete` のファイルが追跡済みであること。通ればタスクの基点を記録する（同じタスクにはもう使えない） |
+| `pre` | 各タスクの実装前 | 作業ツリーがクリーン、テストがコミット済み、ベースブランチの上にいない、契約の `delete` のファイルが追跡済みであること。続けてそのタスクの受け入れコマンドを走らせ、落ちること（Red）と、作業ツリーを変えないことを確かめる。落ちなければ（通った・壊れている・タイムアウト）、`accept_red` の追補がない限り不合格。通ればタスクの基点を記録する（同じタスクにはもう使えない） |
 | `post` | 各タスクの実装後 | 最初に、`delete` と削除の追補のファイルのうち、まだ追跡されているものを `git rm` で消す。そのうえで、変更がプロジェクト内で、保護パス（`.git`・`.claude`・`CLAUDE.md`・`tasque.config.json`・`.gitignore`）と `deny` に当たらず（追跡済みのファイルの削除は `delete` と削除の追補に挙がったものだけ）、消したファイルが消えたままで、どのタスクのテストも変わっておらず（追補で許したパスは除く）、ファイル名がどの OS でも扱え（Windows で使えない文字・末尾のドットや空白・予約名がない）、受け入れコマンドが通ること。差分の量は `diff` に記録するだけで、合否には使わない（`delete` どおりの削除は数えず、`diff.deleted` に記録する）。`allow` の外の変更では落とさず、`diff.outside_allow` に記録する（レビュー資料と PR 本文に載る）。変更の一覧は受け入れコマンドの実行後のもので判定する |
 | `pr` | 全タスクの後 | 承認時の基点コミットからの変更がプロジェクト内で保護パスに当たらず（削除はどれかのタスクの `delete` か削除の追補に挙がっている）、どのタスクの `allow` にも一致しない変更は `diff.outside_allow` に記録し、テストが承認時のまま（sha256。追補で編集を許したテストは除く）で、ファイル名がどの OS でも扱え、`test_cmd` と全タスクの受け入れコマンドが通ること。差分の量は記録するだけ（`delete` どおりの削除は数えず、`diff.deleted` に記録する） |
 
@@ -79,8 +79,8 @@
 
 承認後に契約と現実がずれたとき（改名の元のファイルを消す必要がある、テストが誤っている、など）は、implementer が止まってエスカレーションし、人間が回答で例外を許せば、メインエージェントが `amend-contract.mjs` で追補として記録します（`.tasque/runs/<run>/amendments.json`。承認済みの契約は書き換えません）。
 
-- 種類は `delete`（追跡済みのファイルの削除。`post` が消す）、`edit_denied`（`deny` に一致するファイルの編集）、`edit_test`（受け入れテストの編集）の3つです
-- 1件につき1つのパスで、回答済みのエスカレーションに紐づきます。ガードと検査は、書かれた名前と完全に一致するパスだけを開けます
+- 種類は `delete`（追跡済みのファイルの削除。`post` が消す）、`edit_denied`（`deny` に一致するファイルの編集）、`edit_test`（受け入れテストの編集）、`accept_red`（`pre` で受け入れコマンドが実装前に落ちなかったまま進める）の4つです
+- `accept_red` 以外は1件につき1つのパスで、`accept_red` はパスを持たずタスク単位です。どれも回答済みのエスカレーションに紐づきます。ガードと検査は、書かれた名前と完全に一致するパスだけを開けます
 - 保護パスは追補でも開けません。git に無視されるファイルは追補の対象にせず、人間が指示したときだけメインエージェントが変えます
 - 追補はレビュー資料と PR 本文に載り、台帳にも記録されます
 
@@ -117,4 +117,4 @@ Claude Code は worktree に入っても `CLAUDE_PROJECT_DIR` を元のリポジ
 
 - `red`・`post`・`pr` は planner や implementer が書いたコードを実行します。Claude Code のサンドボックス（macOS・Linux・WSL2）を有効にして使うことを勧めます。ネイティブの Windows にはサンドボックスがなく、特に `red` は人間の承認前、つまりレビュー前のコードを実行します
 - レビュー用のページのビューア（`viewer/`、Vite + Vue）を変えたら、`viewer/` で `npm ci && npm run build` を実行し、ビルド結果の `viewer/dist/review.html` もコミットしてください。プラグインを使う側はビルドせず、この HTML をそのまま使います
-- スキルを使わずに手で回す場合も、テストのコミットは `git add -A` ではなく、契約の `tests` に挙げたパスを明示して行ってください（意図しないファイルまで基点に入るのを防ぐため）
+- スキルを使わずに手で回す場合も、テストのコミットは `git add -A` ではなく、`commit.mjs --task <id> --tests` で行ってください（承認時に退避したテストを戻し、そのタスクの `tests` に挙げたパスだけをコミットします）
