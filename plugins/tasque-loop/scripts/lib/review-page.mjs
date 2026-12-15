@@ -3,6 +3,7 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalPathError, isInside } from "./paths.mjs";
 import { draftDigest, draftPaths, readJson } from "./plan-check.mjs";
+import { SEVERITIES } from "./review.mjs";
 import { statusMark } from "./verify.mjs";
 
 export const TEMPLATE = fileURLToPath(new URL("../../viewer/dist/review.html", import.meta.url));
@@ -54,7 +55,7 @@ const LANGUAGES = {
 };
 
 /**
- * 人間のレビュー用に、契約の下書き・検査結果・Red 確認の結果・テストファイルの中身を1つのデータにまとめる。
+ * 人間のレビュー用に、契約の下書き・検査結果・Red 確認の結果・plan-reviewer の指摘・テストファイルの中身を1つのデータにまとめる。
  * 下書きを読めなければ error に理由を入れて返す（ビューアはそれを表示する）。
  * テストファイルは、下書きの検査を通る正規形のパスで、プロジェクトの中にあるものだけを読む。
  */
@@ -74,7 +75,7 @@ export function collectReviewData(projectDir, { now = new Date() } = {}) {
   try {
     plan = JSON.parse(readFileSync(paths.draft, "utf8"));
   } catch (e) {
-    return { ...base, run: null, summary: null, request: null, base: null, tasks: [], error: `.tasque/plan.draft.json: ${e.message}` };
+    return { ...base, run: null, summary: null, request: null, base: null, plan_review: null, tasks: [], error: `.tasque/plan.draft.json: ${e.message}` };
   }
 
   const tasks = (Array.isArray(plan.tasks) ? plan.tasks : []).map((task) => {
@@ -89,7 +90,18 @@ export function collectReviewData(projectDir, { now = new Date() } = {}) {
     };
   });
   const { run = null, summary = null, request = null } = plan;
-  return { ...base, run, summary, request, base: plan.base ?? null, tasks };
+  const plan_review = planReview(readJson(paths.planReview), run, base.integrity.draft);
+  return { ...base, run, summary, request, base: plan.base ?? null, plan_review, tasks };
+}
+
+/**
+ * plan-reviewer の記録を、指摘を重い順に並べて返す。この run の記録がなければ null。
+ * outdated は、plan-reviewer が読んだ後に契約かテストが変わったか（planner が直した後のページなど）。
+ */
+function planReview(record, run, draft) {
+  if (!record || record.run !== run) return null;
+  const findings = [...record.findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  return { outdated: record.draft_digest !== draft, findings, uncertain: record.uncertain };
 }
 
 /**

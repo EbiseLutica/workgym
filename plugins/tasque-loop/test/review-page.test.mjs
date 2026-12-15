@@ -20,7 +20,7 @@ const TEMPLATE = `<html><body><script type="application/json" id="d">${DATA_MARK
  */
 const embedded = (html) => JSON.parse(html.match(/<script type="application\/json" id="d">([\s\S]*?)<\/script>/)[1]);
 
-function project({ plan = examplePlan(), tests = {}, check, red } = {}) {
+function project({ plan = examplePlan(), tests = {}, check, red, planReview } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "tasque-review-"));
   const put = (file, text) => {
     mkdirSync(join(dir, file, ".."), { recursive: true });
@@ -31,6 +31,9 @@ function project({ plan = examplePlan(), tests = {}, check, red } = {}) {
   const digest = draftDigest(dir);
   if (check) put(".tasque/plan.draft.check.json", JSON.stringify({ digest, ...check }));
   if (red) put(".tasque/plan.draft.red.json", JSON.stringify({ digest, ...red }));
+  if (planReview) {
+    put(".tasque/plan.draft.plan-review.json", JSON.stringify({ run: plan.run, draft_digest: digest, ...planReview }));
+  }
   return { dir, put, digest };
 }
 
@@ -81,6 +84,29 @@ test("Red 確認の後に受け入れコマンドが変わっていれば、古�
     red: { warnings: [], results: [{ task: "T1", cmd: "npm test -- old", status: "fail", stdout: "", stderr: "", cwd: "." }] },
   });
   assert.equal(collectReviewData(dir).tasks[0].acceptance[0].result, null);
+});
+
+test("plan-reviewer の指摘を重い順に並べ、読んだ後に契約が変わっていればそうと分かるようにする", () => {
+  const finding = (severity) => ({ perspective: "テスト", severity, location: "T1", problem: "p", fix: "f" });
+  const uncertain = [{ task: "T2", q: "空文字のときはどうするか" }];
+  const { dir, put } = project({
+    planReview: { findings: [finding("nit"), finding("major"), finding("blocker")], uncertain },
+  });
+  const review = collectReviewData(dir).plan_review;
+  assert.deepEqual(review.findings.map((f) => f.severity), ["blocker", "major", "nit"]);
+  assert.deepEqual(review.uncertain, uncertain);
+  assert.equal(review.outdated, false);
+
+  const plan = examplePlan();
+  plan.tasks[0].goal += "\n- 追加";
+  put(".tasque/plan.draft.json", JSON.stringify(plan));
+  assert.equal(collectReviewData(dir).plan_review.outdated, true);
+});
+
+test("plan-reviewer の記録がないか、別の run のものなら null", () => {
+  assert.equal(collectReviewData(project().dir).plan_review, null);
+  const { dir } = project({ planReview: { run: "2026-01-01-old", findings: [], uncertain: [] } });
+  assert.equal(collectReviewData(dir).plan_review, null);
 });
 
 test("検査結果や Red 確認がなければ null、下書きを読めなければ error を返す", () => {

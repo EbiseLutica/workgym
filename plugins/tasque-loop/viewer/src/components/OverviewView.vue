@@ -1,5 +1,6 @@
 <script setup>
 import MarkdownText from "./MarkdownText.vue";
+import PlanReview from "./PlanReview.vue";
 
 defineProps({ data: { type: Object, required: true } });
 defineEmits(["open"]);
@@ -19,6 +20,8 @@ const redWarned = (task) => (task.acceptance ?? []).some((a) => a.result && a.re
       <p class="tv-prewrap">{{ data.request ?? "（要件なし）" }}</p>
     </details>
   </section>
+
+  <PlanReview :review="data.plan_review ?? null" />
 
   <section class="lu-stack lu-stack--gap-3">
     <h2 class="tv-section-title">タスク</h2>
