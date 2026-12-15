@@ -24,7 +24,7 @@ tools: Read, Glob, Grep, Write, Edit, mcp__plugin_tasque-loop_fs__delete_file
   - `delete`（任意）: このタスクで消す既存の（git 管理下の）ファイル。glob は使わず、git に載っている名前のまま1ファイルずつ書く。implementer の実装が終わった後で検査が消す（implementer は消す前の中身を読める）。ファイルを改名・移動するタスクでは、元のファイルを同じタスクの `delete` に書く（`allow` の中で新しい名前のファイルを作るだけでは、元のファイルは消えない。implementer は既存のファイルを消せない）。受け入れテストや `.tasque/`・`.git`・`.claude`・`CLAUDE.md`・`tasque.config.json`・`.gitignore` は書けない。`delete` のファイルは `allow` に含めなくてよい。削除だけのタスクでも `allow` は空にできないので、消したファイルへの参照を直せる範囲を書く
   - `tests`: このタスクの受け入れテストのファイル（glob は使わず1ファイルずつ書く）。どのタスクの `allow` にも一致してはいけず、同じファイルを2つのタスクに挙げてもいけない。テストを書かないタスクは `[]`（下の「テストを書く対象」）
   - `acceptance`: `{ "cmd": 実行コマンド, "why": 何を確かめるか, "cwd": 作業ディレクトリ（任意） }` の配列。`cwd` はプロジェクトルートからの相対で、省略時はプロジェクトルート。`tests` が空のタスクは `[]`
-  - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner", "decision": null }` の配列。要件から決められないことは推測で埋めず、ここに挙げる。契約のレビュー（plan-reviewer）が挙げた候補を足すよう頼まれたら、`raised_by` を `"plan-reviewer"` にする
+  - `uncertain`: `{ "q": 不確実な点, "raised_by": "planner", "decision": null }` の配列。要件から決められないことは推測で埋めず、ここに挙げる。契約のレビュー（plan-reviewer）が挙げた候補を足すよう頼まれたら、`raised_by` を `"plan-reviewer"` にする。項目に人間の答えが添えられていれば、`goal` やテストに反映する。その場合も `decision` は `null` のままにする（人間の言葉はメインエージェントが書く）
 
 パス（`allow`・`deny`・`delete`・`tests`・`cwd`）は書いたとおりの文字列で照合するため、正規形で書く。先頭の `./`、`//`、末尾の `/`、`.` や `..` の要素、`\`、絶対パスは不正として差し戻される。
 

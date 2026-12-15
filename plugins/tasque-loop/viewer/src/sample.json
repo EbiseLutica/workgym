@@ -8,6 +8,14 @@
   "summary": "**設定ファイル**を読み込み、場所を `--config` で差し替えられるようにする。",
   "request": "設定ファイル tasque.config.json を読めるようにしてほしい。\nキーが足りないときは既定値で動くこと。",
   "base": "main",
+  "plan_review": {
+    "outdated": false,
+    "findings": [
+      { "perspective": "テスト", "severity": "major", "location": "test/config.test.ts:12", "problem": "既定値の補完を確かめていない", "fix": "未指定のキーの値を確かめる" },
+      { "perspective": "分割", "severity": "minor", "location": "T2", "problem": "allow に src/index.ts がない", "fix": "allow に足す" }
+    ],
+    "uncertain": [{ "task": "T2", "q": "--config に空文字を渡したときにエラーにするか" }]
+  },
   "tasks": [
     {
       "id": "T1",

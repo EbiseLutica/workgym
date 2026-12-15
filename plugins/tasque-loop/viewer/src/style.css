@@ -71,6 +71,22 @@ body {
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+.tv-findings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tv-finding-head {
+  margin: 0 0 var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
 .tv-decision {
   display: block;
   color: var(--success);

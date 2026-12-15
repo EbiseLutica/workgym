@@ -49,7 +49,7 @@ export function planReviewErrors(result, taskIds) {
 /**
  * plan-reviewer の結果を .tasque/plan.draft.plan-review.json に書く。承認時に approvePlan がランの plan-review.json に移す。
  * draft_digest には、Red 確認を通った下書きのハッシュ（plan.draft.red.json の digest）を残す。
- * plan-reviewer は Red 確認の後に起動し、レビュー中に下書きが変わることはあるので、記録する時点の下書きではなくこちらを使う。
+ * plan-reviewer は Red 確認の後に起動するので、読んだのはこのハッシュの下書き。記録までに下書きが変わっていても取り違えないよう、記録する時点の下書きではなくこちらを使う。
  * 同じ run の記録がすでにあれば書かない（レビューはランの最初の下書きに1回だけ）。別の run の記録が残っていれば上書きする。
  * 形が不正なら何も書かず例外。
  */

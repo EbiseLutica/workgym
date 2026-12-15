@@ -14,7 +14,7 @@
 1. Claude Code のワークツリーに入った直後に `start.mjs` を走らせ、ワークツリー・基点・レビュワーの設定を確かめて、基点を記録する（`verify --phase baseline`）
 2. planner が `.tasque/plan.draft.json`（契約の下書き）と受け入れテストを書く。SubagentStop フックが下書きを検査し、不正なら差し戻す（最大2回）。結果は `.tasque/plan.draft.check.json`
 3. `verify --phase red` で、実装前の受け入れコマンドが落ちることを確かめる。結果は `.tasque/plan.draft.red.json`
-4. `render-review.mjs` が契約・テスト・Red 確認の結果をレビュー用のページ（`.tasque/tmp/review.html`）にまとめ、人間がそれを見てレビューする。ランの最初の下書きだけは、並行して plan-reviewer も契約とテストをレビューする。両方の結果が揃ってから、直してほしい点があれば planner に一度にまとめて戻し、2 からやり直す（直した後の下書きは人間だけが見る）
+4. ランの最初の下書きだけは、先に plan-reviewer が契約とテストをレビューする。その結果を記録してから、`render-review.mjs` が契約・テスト・Red 確認の結果・plan-reviewer の指摘をレビュー用のページ（`.tasque/tmp/review.html`）にまとめ、人間がそれを見てレビューする。直してほしい点があれば、人間の返事と plan-reviewer の指摘を planner に一度にまとめて戻し、2 からやり直す（直した後の下書きは人間だけが見る）。plan-reviewer が失敗したときは、そのことを伝えて人間のレビューに進む
 5. 人間が承認したら、メインエージェントが人間の言葉をそのまま `uncertain` の `decision` に書き、`approve.mjs` で承認する。承認では全タスクのテストを `.tasque/runs/<run>/tests/` に退避して作業ツリーから外し、コミットはしない
 6. タスクごとに、`commit.mjs --task <id> --tests` でそのタスクのテストを戻してコミット → `verify --phase pre`（受け入れコマンドが実装前に落ちることも確かめる）→ implementer が実装 → `verify --phase post` → 観点別の reviewer によるレビュー（最大2ラウンド）→ `commit.mjs --task` で1タスク1コミット
 7. 全タスクが終わったら `verify --phase pr` を通し、PR を作る。セッションはワークツリーに残ったまま終わる

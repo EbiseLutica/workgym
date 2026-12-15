@@ -73,48 +73,53 @@ argument-hint: <issue URL | issue番号 | 本文テキスト | ファイルパ�
 
 再開不可（`SendMessage` 不可、エージェント消滅）or 再開後に検査結果なし → 新規起動。プロンプト = 手順1と同じ（同じ run ID）+ 上の2の内容。
 
-## 3. 人間レビューと契約レビュー
+## 3. 契約レビューと人間レビュー
 
-契約・テスト・Red 結果はレビューページで見せる。要約・チャット貼付け禁止（ページに全部ある）。
+順: 契約レビュー（`tasque-loop:plan-reviewer`）→ 結果記録 → 人間レビュー。契約レビュー次第で `uncertain` 含め人間の判断が変わるため、結果が揃う前に人間へページを渡さない。
 
-ランの最初の下書きのみ、人間と並行で `tasque-loop:plan-reviewer` もレビュー → 両方揃ってから planner に1回でまとめて直させる。直した下書きは plan-reviewer に再提示しない（往復を増やさないため）。
+### 3-1. 契約レビュー
 
-1. `cd "<P>" && node $S/render-review.mjs` → stdout にページ（HTML）のパス
+ランの最初の下書きのみ。planner が直した下書きは再レビューさせず 3-2 へ（往復を増やさないため）。
+
+1. plan-reviewer 起動（codex → `references/codex.md`、枠 `heavy`）。プロンプト: 要件原文（コメント補足は参考として）、`<P>` 絶対パス、planner 定義のパス（`${CLAUDE_PLUGIN_ROOT}/agents/planner.md` 展開済み絶対パス）。人間には契約レビュー中、終わり次第ページを渡すと一言だけ
+2. 終了通知を待つ（様子見・ポーリング禁止）
+3. Write で報告全文を無加工で `<P>/.tasque/tmp/plan-review.md` へ（codex は `--out` ファイルをそのまま）、`cd "<P>" && node $S/record-plan-review.mjs --report-file <そのパス>`。スクリプトが読んで記録
+   - exit 1、形を満たさない・未読あり → plan-reviewer やり直し（「完了の確かめ方」）
+   - exit 1、記録済み → やり直さず 3-2 へ
+4. やり直しても結果なし → 記録せず 3-2 へ（止まらない。エラーは 3-2 で見せる）
+
+指摘があっても、人間に渡す前に planner へ戻さない（採否と `uncertain` は人間が決めるため）。
+
+### 3-2. 人間レビュー
+
+契約・テスト・Red 結果・契約レビュー結果はレビューページで見せる。要約・チャット貼付け禁止（ページに全部ある）。
+
+1. `cd "<P>" && node $S/render-review.mjs` → stdout にページ（HTML）のパス。契約レビュー結果は記録から載る → 必ず記録後に実行
 2. そのファイルを人間に渡す（`SendUserFile` 等あれば送る、なければパス提示）。ページ中身は読まない
-3. plan-reviewer 未起動なら起動（codex → `references/codex.md`、枠 `heavy`）。終了を待たず次へ。プロンプト: 要件原文（コメント補足は参考として）、`<P>` 絶対パス、planner 定義のパス（`${CLAUDE_PLUGIN_ROOT}/agents/planner.md` 展開済み絶対パス）
-4. チャットに書くのはこれだけ:
+3. チャットに書くのはこれだけ:
    - `base`: 1 のブランチ名（リモートのデフォルトブランチ由来の候補）。違えば伝えてもらう
-   - `uncertain` 一覧（タスク毎に `q` そのまま）。答えをこのチャットで受け取るため
+   - `uncertain` 一覧（タスク毎に `q` そのまま、未回答のみ）。答えをこのチャットで受け取るため
    - Red 警告の件数（0 件ならそう書く）
+   - 最初の下書きのみ: 契約レビュー指摘の重大度別件数（0 件ならそう書く）と、plan-reviewer の `uncertain` 候補一覧（タスク毎に `q` そのまま、候補と分かるように）
+   - 契約レビュー結果なしの時: そのこととエラー原文。レビューなしで進めてよいか、やり直すかも聞く（やり直すだけの返事 → 記録せず 3-1 から）
 
-承認 or 修正点ありを聞く。plan-reviewer も並行中と一言（結果は返事の後）。返事を待つ。
+承認 or 修正点ありを聞く。返事を待つ。
 
 返事 → まず記録: Write で原文を `<P>/.tasque/tmp/review.txt` に書き、`cd "<P>" && node $S/review-feedback.mjs --verdict <changes_requested|approved> --text-file .tasque/tmp/review.txt`（下書きが変わる前にそのハッシュと一緒に残すため）。
 
 人間が base を直した → その言葉を「修正点」として記録してから `node $S/start.mjs --base <直した base> --base-only` で再確認（exit 1 → `ask` を見せて聞く）。確認できたら新 base を添えて planner 呼び戻し（下の「修正点あり」と同じ）。
 
-### plan-reviewer 結果を揃える
+### 3-3. 返事に応じて進める
 
-人間の返事を記録後、このランの plan-reviewer 結果が未記録なら揃えてから進む。
+`uncertain` 候補は契約未記載 → 答えを残すには planner が契約に足す必要あり。候補に答えた返事は、ほかに直す点がなくても「修正点あり」（verdict は `changes_requested`）。
 
-1. 未終了 → 終了通知を待つ（様子見・ポーリング禁止）
-2. Write で報告全文を無加工で `<P>/.tasque/tmp/plan-review.md` へ（codex は `--out` ファイルをそのまま）、`cd "<P>" && node $S/record-plan-review.mjs --report-file <そのパス>`。スクリプトが読んで記録
-3. exit 1 → 理由を見る
-   - 形を満たさない・未読あり → plan-reviewer やり直し（「完了の確かめ方」）
-   - 記録済み → やり直さない
-   - やり直しても満たさない → エラーを見せ、契約レビューなしで進めてよいか聞く。可 → 記録せず次へ
+- **修正点あり**: planner 呼び戻し。人間の言葉はそのまま修正指示として。最初の下書きへの返事なら、契約レビュー結果（blocker・major・minor 指摘 + `uncertain` 候補。nit は人間が求めた時のみ）を分けて参考として渡し、伝える:
+  - 人間が不要とした指摘・候補、人間の指示と衝突する指摘は捨てる（人間優先）
+  - 人間が触れていない指摘は妥当なものだけ採用
+  - `uncertain` 候補はそのタスクの `uncertain` に `raised_by: "plan-reviewer"` で追加。人間の答えがあれば契約・テストに反映、`decision` は `null` のまま。答えなしなら自分で決めず追加だけ（次の 3-2 で聞く）
 
-### 返事に応じて進める
-
-「契約レビュー結果」= plan-reviewer の blocker・major・minor 指摘 + `uncertain` 候補。nit は planner に渡さない。
-
-- **修正点あり**: planner 呼び戻し。人間の言葉はそのまま修正指示として。契約レビュー結果は分けて参考として渡し、伝える:
-  - 人間の指示と衝突する指摘は捨てる（人間優先）
-  - 参考の指摘は妥当なものだけ採用
-  - `uncertain` 候補は答えを決めず、そのタスクの `uncertain` に `raised_by: "plan-reviewer"` で追加
-
-  2 の手順2〜4の後、この段階に戻る（plan-reviewer は再起動しない）
-- **承認**: 契約レビュー結果に blocker・major か `uncertain` 候補あり → 承認前に報告のまま見せ、直すか・このまま承認か聞く。返事は `review-feedback.mjs` で記録。直す → 上と同じ（人間の返事 + 契約レビュー結果を渡す）。このまま承認 or minor 以下のみ → 次へ
+  2 の手順2〜4の後、受け取り済みの `uncertain` の答え（planner・plan-reviewer どちらの項目も）を原文のまま `.tasque/plan.draft.json` の `decision` に書き、3-2 に戻る（`decision` はハッシュ対象外 → 検査・Red は有効なまま。聞き直さずページで確認してもらうため）
+- **承認**: 人間は契約レビュー指摘を見た上での承認 → 指摘を理由に聞き直さない。最初の下書きで `uncertain` 候補に触れていない時だけ、答えるか契約に足さず進めるか聞き、返事を `review-feedback.mjs` で記録（答えた → 「修正点あり」へ）。
 
   `uncertain` への人間の答えを原文のまま `.tasque/plan.draft.json` の `decision` に書く。答えのない項目は聞き直す。`cd "<P>" && node $S/approve.mjs .tasque/plan.draft.json`
   - 拒否（検査・Red 後に下書きやテストが変化、など）→ planner 呼び戻しで検査を受け直させ、2 の手順2〜4。検査結果を書き直すのは planner 終了時フックのみ → 読み直しや Red だけの再実行では通らない。人間がレビュー中にテスト・下書きを直していたら planner に伝え、その内容を保たせる
@@ -128,7 +133,7 @@ implementer・reviewer・plan-reviewer は API エラー（利用上限など）
 - implementer: 「## 結果」に `完了` か `停止` があれば完了
 - reviewer・plan-reviewer: 報告の形は記録スクリプト（`collect-review.mjs`・`record-plan-review.mjs`）が判定。形を満たさない（エラー終了・空・途中切れ）・未読ありの exit 1 → 結果なし。自分で読んで「指摘なし」と判断しない
 
-結果なし → `SendMessage` で続きを依頼 or 同プロンプトで再起動。やり直し1回まで。途中まで書き換えたファイルは戻さず続けさせる。未読あれば読み切らせる。それでも駄目（利用上限が解けない等）→ エラーを見せて停止。ただし plan-reviewer は停止せず「plan-reviewer 結果を揃える」の3へ。
+結果なし → `SendMessage` で続きを依頼 or 同プロンプトで再起動。やり直し1回まで。途中まで書き換えたファイルは戻さず続けさせる。未読あれば読み切らせる。それでも駄目（利用上限が解けない等）→ エラーを見せて停止。ただし plan-reviewer は停止せず、契約レビュー結果なしで 3-2 へ。
 
 並列起動したサブエージェント（reviewer 3観点など）は全部終わるまで待つ。1つ終わる毎に返事を書かない（返事毎に長い会話が読み直されるため）。先着の結果は保持。
 
