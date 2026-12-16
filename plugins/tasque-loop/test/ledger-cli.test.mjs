@@ -421,6 +421,71 @@ test("正常系: 台帳の場所が空のディレクトリなら git init し�
   assert.ok(existsSync(s.recordPath()));
 });
 
+// ---- ノート（--note-file） ----
+
+/**
+ * .tasque/tmp にノートの入力ファイルを書き、プロジェクト相対のパスを返す。
+ */
+function noteFile(s, text) {
+  mkdirSync(join(s.dir, ".tasque", "tmp"), { recursive: true });
+  writeFileSync(join(s.dir, ".tasque", "tmp", "note.md"), text);
+  return ".tasque/tmp/note.md";
+}
+
+const maskMarks = (text) => text.replace(/<!-- note \d{4}-\d\d-\d\dT[\d:.]+Z -->/g, "<mark>");
+
+test("正常系: --note-file は文章をランの notes.md に追記して台帳の raw/notes.md に入れ、入力ファイルを消す。後の記録でも残る", async () => {
+  const s = await setup();
+  const file = noteFile(s, "# 困ったこと\n\n- `$(echo x)`\n");
+  const r = s.ledger(["--run", s.plan.run, "--note-file", file]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(join(s.dir, file)), false);
+
+  const second = s.ledger(["--run", s.plan.run, "--note-file", noteFile(s, "2回目")]);
+  assert.equal(second.status, 0, second.stderr);
+  populate(s);
+  assert.equal(s.ledger().status, 0);
+
+  assert.equal(
+    maskMarks(s.lgit("show", `HEAD:${s.runRel}/raw/notes.md`)),
+    "<mark>\n\n# 困ったこと\n\n- `$(echo x)`\n\n<mark>\n\n2回目\n",
+  );
+});
+
+test("正常系: 手で置いた notes.md は変えずに、後ろへ追記する", async () => {
+  const s = await setup();
+  writeFileSync(s.paths.notes, "手で書いたもの");
+  const r = s.ledger(["--run", s.plan.run, "--note-file", noteFile(s, "追記\n")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(maskMarks(readFileSync(s.paths.notes, "utf8")), "手で書いたもの\n\n<mark>\n\n追記\n");
+});
+
+test("異常系: ノートが空・ファイルがない・承認されていないランなら exit 1 で、notes.md も台帳も書かず、入力ファイルを残す", async () => {
+  const s = await setup();
+  const file = noteFile(s, " \n");
+  assert.equal(s.ledger(["--run", s.plan.run, "--note-file", file]).status, 1);
+  assert.equal(s.ledger(["--run", s.plan.run, "--note-file", ".tasque/tmp/none.md"]).status, 1);
+  noteFile(s, "本文");
+  assert.equal(s.ledger(["--run", "2026-01-01-none", "--note-file", file]).status, 1);
+
+  assert.ok(existsSync(join(s.dir, file)));
+  assert.equal(existsSync(s.paths.notes), false);
+  assert.equal(existsSync(s.ledgerDir), false);
+});
+
+test("異常系→やり直し: 追記の後に台帳へのコミットが失敗したら --note-file なしのやり直しを促し、その通りにすればノートは1回分だけ記録される", async () => {
+  const s = await setup();
+  const unbreak = breakLedgerCommit(s);
+  const failed = s.ledger(["--run", s.plan.run, "--note-file", noteFile(s, "本文")]);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /--note-file を付けない/);
+
+  unbreak();
+  const r = s.ledger();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(maskMarks(s.lgit("show", `HEAD:${s.runRel}/raw/notes.md`)), "<mark>\n\n本文\n");
+});
+
 // ---- 台帳へのコミットに失敗したとき（#3 の流れ） ----
 
 test("異常系→やり直し: 台帳へのコミットに失敗したら exit 1 で、書いた raw/ と record.json は戻さない。ランの記録が変わらないままもう一度 --run を呼ぶと、残っていた record.json を含めてコミットされる", async () => {

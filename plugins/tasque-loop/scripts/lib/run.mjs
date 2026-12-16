@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   AMENDMENT_KINDS,
@@ -27,6 +27,7 @@ export const REVIEW_VERDICTS = ["changes_requested", "approved"];
  * - amendments.json: エスカレーションへの回答で人間が許した例外（契約の追補）。追記だけ
  * - reviews.json: 承認時に下書きから移した、人間のレビュー結果の記録
  * - plan-review.json: 承認時に下書きから移した、plan-reviewer のレビュー結果の記録
+ * - notes.md: ランを回して気づいた tasque の課題の自由記述。追記だけ
  * - tests/: 承認時に作業ツリーから退避した受け入れテスト（プロジェクト相対のパスのまま置く）。各タスクの pre の前に戻してコミットする
  */
 export function runPaths(projectDir, run) {
@@ -41,6 +42,7 @@ export function runPaths(projectDir, run) {
     amendments: join(dir, "amendments.json"),
     reviews: join(dir, "reviews.json"),
     planReview: join(dir, "plan-review.json"),
+    notes: join(dir, "notes.md"),
     tests: join(dir, "tests"),
   };
 }
@@ -253,6 +255,21 @@ export function recordAnswer(projectDir, run, { task, answer }, { now = new Date
   list[index] = { ...list[index], answer, answered_at: now.toISOString() };
   writeFileSync(file, JSON.stringify(list, null, 2) + "\n");
   return list[index];
+}
+
+/**
+ * ランを回して気づいた tasque の課題の自由記述を、notes.md に1回分追記する。前に書いた分は変えない。
+ * 1回分ごとの境目と日時が分かるよう、前に `<!-- note <日時> -->` の行を置く（見出しにすると本文の見出しと紛れるため）。
+ * text が空、または承認済みのランでなければ何も書かない。
+ */
+export function appendNote(projectDir, run, text, { now = new Date() } = {}) {
+  if (typeof text !== "string" || text.trim() === "") throw new Error("ノートが空");
+  loadApproved(projectDir, run);
+
+  const file = runPaths(projectDir, run).notes;
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const gap = before === "" ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  appendFileSync(file, `${gap}<!-- note ${now.toISOString()} -->\n\n${text.trimEnd()}\n`);
 }
 
 /**
