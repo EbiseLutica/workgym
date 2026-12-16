@@ -11,10 +11,6 @@
 - インストールスクリプト（`install/`）と、プラグインマーケットプレイスへの登録
 - 練習用リポジトリ
 
-### 検討したいこと
-
-- 台帳の「その他、実行中に気づいた反省点」。自由記述を入れるなら、書いてよい項目を決める（ledger-sync のスキーマと合わせて）
-
 ### 未検証
 
 - `SendMessage` で planner を再開したときに、下書き検査の SubagentStop フックがもう一度動くか。動かなければスキルは planner を新しく起動する
@@ -42,3 +38,4 @@ tasque で回したランの reviewer が minor / nit として繰り越した�
 ## ledger-sync / kaizen-kaigi
 
 - 未着手。全体の構想と作る順番は [overview.md](overview.md) を参照
+- ledger-sync では、台帳のノート（`raw/notes.md`）も一般則の材料として拾う

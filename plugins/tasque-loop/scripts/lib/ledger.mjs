@@ -109,7 +109,7 @@ export function writeRun(dir, projectDir, run) {
     if (git(dir, ["status", "--porcelain", "--", rel]).trim() === "") return { dir: runDir, committed: false };
     git(dir, [...identityOptions(dir), "commit", "-q", "-m", `record ${project} ${run}`, "--", rel]);
   } catch (e) {
-    throw new Error(`台帳のコミットに失敗した。書いたファイルは残してある。原因を確かめてから、同じコマンドをやり直すこと: ${e.message}`);
+    throw new Error(`台帳のコミットに失敗した。書いたファイルは残してある。原因を確かめてから、ledger.mjs --run ${run} で記録し直すこと:${e.message}`);
   }
   return { dir: runDir, committed: true };
 }
